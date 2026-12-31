@@ -1,0 +1,89 @@
+# Amil Food
+
+Kraxmal, maltodekstrin va glitserin sotadigan kompaniya uchun sayt va ichki boshqaruv dasturi. Ikkalasi bitta manzilda turadi: mijoz saytdan buyurtma beradi, xodimlar “Kompaniya kabineti”da ishlaydi.
+
+## Ishga tushirish
+
+Kerak: Node.js 20.19 yoki undan yangi, PostgreSQL 18 (`brew install postgresql@18`).
+
+```bash
+npm install
+npm run dev
+```
+
+| Nima | Manzil |
+| --- | --- |
+| Sayt | http://localhost:4200 |
+| Kabinet | http://localhost:4200/uz/boshqaruv |
+| API | http://localhost:4250/api |
+
+`npm run dev` bazani `.data` papkasida o‘zi yaratadi va namuna ma’lumot yozadi. Namuna xodimlar: `+998 90 000 00 01` dan `08` gacha, parol `amil-demo-2026`. Sinov rejimida SMS yuborilmaydi, kirish kodi ekranda o‘zi chiqadi.
+
+```bash
+npm test
+npm run typecheck
+npm run build
+```
+
+Testlar haqiqiy PostgreSQL ustida, alohida `amil_test_*` bazalarida yuradi va ishchi bazaga tegmaydi.
+
+## Qanday ishlaydi
+
+**Sayt** o‘zbek, rus va ingliz tillarida. Mijoz ro‘yxatdan o‘tmaydi: ism va telefon yozib buyurtma beradi. Buyurtma kabinetdagi “Buyurtmalar”ga tushadi, mijozning o‘zi “Mijozlar” ro‘yxatiga qo‘shiladi. Telefon raqami bir xil bo‘lsa, yangi mijoz ochilmaydi.
+
+**Kabinet** bo‘limlari: Bosh oyna, Mahsulotlar, Buyurtmalar, Kassa, So‘rovlar, Mijozlar, Qarzlar, Ombor, Xaridlar, Yetkazish, Pul va xarajat, Hisobotlar, Tasdiqlar, Xodimlar, Sozlamalar. Har xodim faqat o‘z lavozimiga ochilgan bo‘limlarni ko‘radi.
+
+- Yangi mahsulot “Saytga chiqarish” yoqilsa darrov saytda ko‘rinadi, o‘chirilsa faqat kabinetda turadi.
+- Mijozlar va Qarzlar alohida bo‘lim: birida aloqa, buyurtma va shaxsiy narx, ikkinchisida hisob, to‘lov, va’da va limit.
+- Har xodim o‘z telefoni va parolini o‘zi almashtiradi. Super Admin istalgan xodimning ma’lumoti va parolini o‘zgartiradi.
+- Excel va hisobot PDF fayllarini faqat Super Admin yuklab oladi. Buni server ham tekshiradi, har yuklash tarixga yoziladi.
+- Limitdan katta chegirma, nasiya yoki xarajat Rahbar tasdig‘ini kutadi.
+
+## Tuzilishi
+
+```
+apps/web         Sayt va kabinet (Next.js)
+apps/api         API, hisob-kitob, Excel va PDF (NestJS, PostgreSQL)
+packages/shared  Ikkalasi ishlatadigan umumiy qoidalar
+scripts          Lokal baza va ishga tushirish
+```
+
+## Serverga qo‘yish
+
+| O‘zgaruvchi | Vazifasi |
+| --- | --- |
+| `NODE_ENV=production` | Kirish kodi ekranda chiqmaydi, namuna ma’lumot yozilmaydi |
+| `DATABASE_URL` | PostgreSQL manzili |
+| `ADMIN_PHONE`, `ADMIN_PASSWORD` | Birinchi Super Admin, parol kamida 12 belgi. `npm run seed -w @amil/api` bir marta yaratadi |
+| `SITE_URL` | Saytning tashqi manzili |
+| `API_URL` | Sayt API’ni qayerdan oladi. Yig‘ish (`build`) paytida ham kerak |
+| `API_PORT`, `API_HOST` | API porti va manzili, odatda `4250` va `127.0.0.1` |
+| `ESKIZ_TOKEN`, `ESKIZ_FROM` | SMS yuborish (Eskiz). Bularsiz xodim kabinetga kira olmaydi |
+| `TELEGRAM_BOT_TOKEN` | Telegram orqali xabar yuborish |
+| `PDF_FONT` | Kirill harfli TTF shrift yo‘li, serverda Arial yoki DejaVu bo‘lmasa |
+
+Ishga tushirish: `npm run build`, keyin `npm start -w @amil/api` va `npm start -w @amil/web`. Baza jadvallari API yonganda o‘zi yangilanadi.
+
+## Keyinchalik Telegram bot
+
+Bot saytdagi bilan bir xil yo‘ldan buyurtma beradi, mijoz ro‘yxatga o‘zi tushadi:
+
+```http
+POST /api/orders
+{
+  "name": "Ism", "phone": "+998901234567", "channel": "bot",
+  "lines": [{ "productId": "…", "unit": "bag", "qty": "2" }],
+  "method": "transfer", "delivery": "delivery", "address": "…",
+  "key": "takrorlanmas-kalit"
+}
+```
+
+`key` bir xil bo‘lsa, buyurtma ikki marta yozilmaydi. Mahsulotlar: `GET /api/catalog/products?channel=bot`.
+
+## Hali qilinmagan
+
+Payme, Click va Uzum to‘lovi, fiskal kassa, elektron hisob-faktura, 1C va marketpleyslar bilan ulanish. Bular uchun xizmatlarning shartnomasi va kalitlari kerak. Kassa cheki ichki chek hisoblanadi.
+
+## Litsenziyalar
+
+Shrift: Onest (SIL Open Font License). Ikonkalar: Lucide (ISC).

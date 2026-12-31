@@ -1,0 +1,44 @@
+'use client';
+import { useEffect, useState, useSyncExternalStore } from 'react';
+import type { Product } from './types';
+
+export class ApiError extends Error { constructor(public code: string, message: string, public status: number, public data: any = {}) { super(message); } }
+export async function call<T = any>(path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST'): Promise<T> {
+  let r: Response; try { r = await fetch(`/api/${path}`, { method, headers: body === undefined ? {} : { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }); } catch { throw new ApiError('OFFLINE', 'Internet aloqasi yo‘q', 0); }
+  const d = await r.json().catch(() => ({})); if (!r.ok) { throw new ApiError(d.code ?? 'ERROR', d.message ?? 'Xato', r.status, d); } return d as T;
+}
+const MSG: Record<string, [string, string]> = {
+  OFFLINE: ['Нет связи с интернетом', 'No internet connection'], CODE_WRONG: ['Неверный код', 'Wrong code'], CODE_EXPIRED: ['Код устарел, запросите новый', 'The code has expired, request a new one'], TOO_MANY: ['Слишком много попыток. Повторите через 10 минут', 'Too many attempts. Try again in 10 minutes'], OUT_OF_STOCK: ['Такого количества нет на складе', 'Not enough stock for this quantity'], PRICE_CHANGED: ['Цена изменилась. Проверьте новую сумму', 'The price has changed. Check the new total'], MIN_ORDER: ['Меньше минимального заказа', 'Below the minimum order'], ADDRESS: ['Укажите адрес доставки', 'Enter a delivery address'], WAITING: ['С этого номера уже ждут подтверждения 5 заказов. Менеджер скоро позвонит', 'Five orders from this number are waiting for confirmation. A manager will call soon'], AUTH: ['Войдите заново', 'Please sign in again'], INTERNAL: ['Ошибка на сервере. Повторите попытку', 'Server error. Please try again'], NEED_APPROVAL: ['Заказ превышает лимит. Менеджер свяжется с вами', 'The order exceeds your limit. A manager will contact you'],
+};
+export const say = (e: unknown, lang: 'uz' | 'ru' | 'en') => { const x = e as ApiError; if (lang === 'uz') return x.message; const m = MSG[x.code]; return m ? m[lang === 'ru' ? 0 : 1] : lang === 'ru' ? 'Не получилось. Проверьте данные и повторите' : 'That did not work. Check the details and try again'; };
+
+// ── Kichik do'kon: localStorage + obuna ──
+function store<T>(key: string, empty: T) {
+  let v = empty; let ready = false; const subs = new Set<() => void>(); const read = () => { try { v = JSON.parse(localStorage.getItem(key) ?? 'null') ?? empty; } catch { v = empty; } };
+  const sub = (f: () => void) => { if (!ready) { ready = true; read(); window.addEventListener('storage', (e) => { if (e.key === key) { read(); subs.forEach((s) => s()); } }); } subs.add(f); return () => { subs.delete(f); }; };
+  const get = () => { if (!ready && typeof window !== 'undefined') { ready = true; read(); } return v; };
+  return { get, set(n: T) { get(); v = n; try { localStorage.setItem(key, JSON.stringify(n)); } catch {} subs.forEach((s) => s()); }, use: () => useSyncExternalStore(sub, get, () => empty) };
+}
+export type Line = { id: string; slug: string; unit: string; qty: number; price: string | null };
+export const cart = store<Line[]>('af_cart', []);
+/** Keyingi buyurtmada qayta yozmaslik uchun: faqat shu qurilmada turadi. */
+export type Who = { name: string; phone: string; company: string; address: string }; export const who = store<Who>('af_who', { name: '', phone: '+998 ', company: '', address: '' });
+export function addLine(l: Line) { const c = cart.get(); const i = c.findIndex((x) => x.id === l.id && x.unit === l.unit); cart.set(i < 0 ? [...c, l] : c.map((x, n) => (n === i ? { ...x, qty: x.qty + l.qty, price: l.price } : x))); }
+
+type Toast = { text: string; href?: string; link?: string; bad?: boolean; n: number } | null; let toastV: Toast = null; const tSubs = new Set<() => void>();
+export const toast = (text: string, o: { href?: string; link?: string; bad?: boolean } = {}) => { toastV = { text, ...o, n: Date.now() }; tSubs.forEach((f) => f()); };
+export const useToast = () => useSyncExternalStore((f) => { tSubs.add(f); return () => tSubs.delete(f); }, () => toastV, () => null);
+
+// ── Jonli qoldiq va narx: server xabar yuborsa, ro'yxat qayta olinadi (TZ: 2 soniya ichida) ──
+let live: Record<string, Product> = {}; let all: Product[] | null = null; const lSubs = new Set<() => void>(); let ws: WebSocket | null = null; let timer = 0; let wait = 1000;
+const pull = () => { clearTimeout(timer); timer = window.setTimeout(async () => { try { const list = await call<Product[]>('catalog/products'); all = list; live = Object.fromEntries(list.map((p) => [p.slug, p])); lSubs.forEach((f) => f()); } catch {} }, 250); };
+function connect() {
+  if (ws || !lSubs.size) return; const s = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`); ws = s;
+  s.onmessage = (m) => { wait = 1000; const e = JSON.parse(m.data); if (['stock', 'product', 'price', 'rate', 'config'].includes(e.type)) pull(); }; s.onclose = () => { ws = null; if (lSubs.size) setTimeout(connect, (wait = Math.min(wait * 2, 30000))); };
+}
+const lSub = (f: () => void) => { lSubs.add(f); connect(); return () => { lSubs.delete(f); if (!lSubs.size) setTimeout(() => { if (!lSubs.size) { ws?.close(); ws = null; } }, 500); }; };
+export function useLive<T extends Product>(p: T): T { const all = useSyncExternalStore(lSub, () => live, () => live); const n = all[p.slug]; return n ? { ...p, stock: n.stock, price: n.price, list_price: n.list_price } : p; }
+/** Butun ro'yxat: kabinetda mahsulot chiqarilsa yoki to'xtatilsa, ochiq sahifada ham darhol o'zgaradi. */
+export const useProducts = (first: Product[]) => useSyncExternalStore(lSub, () => all, () => null) ?? first;
+export function useLoad<T>(path: string | null, deps: unknown[] = []) { const [s, set] = useState<{ data: T | null; error: ApiError | null; busy: boolean }>({ data: null, error: null, busy: !!path }); const [n, again] = useState(0); useEffect(() => { if (!path) return; let ok = true; set((x) => ({ ...x, busy: true })); call<T>(path).then((data) => ok && set({ data, error: null, busy: false }), (error) => ok && set((x) => ({ ...x, error, busy: false }))); return () => { ok = false; }; }, [path, n, ...deps]); return { ...s, reload: () => again((x) => x + 1) }; }
+export const uid = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`);

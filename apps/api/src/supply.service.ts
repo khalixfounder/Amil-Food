@@ -1,0 +1,92 @@
+import { D, sumBy, m2, q6, bad, conflict, denied, one, nextNo, emit, audit, requestApproval, notify, currentRate, type Q, type Row, type Staff } from './core.ts';
+import * as stock from './stock.service.ts';
+
+export async function createPurchase(q: Q, s: Staff, i: { supplierId: string; warehouseId: number; currency: string; rate?: string; eta?: string; note?: string; items: { productId: string; qty: string; price: string }[] }) {
+  const rate = i.rate ?? (await currentRate(q));
+  const [p] = await q("insert into purchase_orders(no,supplier_id,warehouse_id,currency,rate,status,eta,note,created_by) values ($1,$2,$3,$4,$5,'pending',$6,$7,$8) returning *", [await nextNo(q, 'XB'), i.supplierId, i.warehouseId, i.currency, rate, i.eta ?? null, i.note ?? null, s.id]);
+  let sum = D(0); for (const x of i.items) { sum = sum.plus(D(x.qty).mul(x.price)); await q('insert into purchase_items(purchase_id,product_id,qty,price) values ($1,$2,$3,$4)', [p!.id, x.productId, x.qty, x.price]); }
+  await audit(q, s.id, 'purchase.create', 'purchase', p!.id, null, { no: p!.no, sum: m2(sum), currency: i.currency });
+  if (s.rank >= 90) await approvePurchase(q, p!.id, s.id);
+  else { const [sp] = await q('select name from suppliers where id=$1', [i.supplierId]); await requestApproval(q, 'purchase', `${p!.no}: ${sp!.name}, ${m2(sum)} ${i.currency}`, { purchaseId: p!.id }, m2(i.currency === 'USD' ? sum.mul(rate) : sum), s.id); }
+  return p!;
+}
+export async function approvePurchase(q: Q, id: string, user: string) {
+  const p = await one(q, 'select * from purchase_orders where id=$1 for update', [id]); if (p.status !== 'pending') throw conflict('Xarid buyurtmasi allaqachon ko‘rilgan');
+  await q("update purchase_orders set status='in_transit',approved_by=$2 where id=$1", [id, user]);
+  for (const it of await q('select * from purchase_items where purchase_id=$1 order by product_id', [id])) { await stock.lockTotal(q, it.product_id, p.warehouse_id); await q('update stock_totals set in_transit=in_transit+$3 where product_id=$1 and warehouse_id=$2', [it.product_id, p.warehouse_id, it.qty]); await q("update tasks set status='done' where ref=$1 and status='open'", [`low:${it.product_id}:${p.warehouse_id}`]); await emit(q, 'stock', { productId: it.product_id, public: true }); }
+  await audit(q, user, 'purchase.approve', 'purchase', id);
+}
+export async function receivePurchase(q: Q, s: Staff, id: string, lines: { itemId: string; qty: string; expiresAt: string; code?: string; location?: string }[]) {
+  const p = await one(q, 'select * from purchase_orders where id=$1 for update', [id]); if (!['in_transit', 'partial'].includes(p.status)) throw conflict('Yuk qabul qilishga tayyor emas');
+  const batches: Row[] = []; let value = D(0), over = false; const toUsd = (v: string) => (p.currency === 'USD' ? D(v) : D(v).div(p.rate));
+  for (const l of [...lines].sort((a, b) => (a.itemId < b.itemId ? -1 : 1))) {
+    if (D(l.qty).lte(0)) continue; const it = await one(q, 'select * from purchase_items where id=$1 and purchase_id=$2 for update', [l.itemId, id]);
+    if (Date.parse(l.expiresAt) <= Date.now()) throw bad('Yaroqlilik muddati o‘tgan yukni qabul qilib bo‘lmaydi', 'EXPIRED');
+    const left = D(it.qty).minus(it.received_qty); if (D(l.qty).gt(left)) over = true; const usd = q6(toUsd(it.price));
+    const [b] = await q(`insert into batches(code,product_id,supplier_id,purchase_id,purchase_item_id,received_qty,expires_at,location,base_cost_usd,unit_cost_usd,unit_cost) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$9,$10) returning *`, [l.code?.trim() || (await nextNo(q, 'P')), it.product_id, p.supplier_id, id, it.id, l.qty, l.expiresAt, l.location ?? null, usd, q6(D(usd).mul(p.rate))]);
+    await stock.putBatch(q, it.product_id, b!.id, p.warehouse_id, l.qty, { no: p.no, kind: 'receipt', user: s.id }); const tr = left.lt(l.qty) ? (left.gt(0) ? left : D(0)) : D(l.qty);
+    await q('update stock_totals set in_transit=greatest(in_transit-$3,0) where product_id=$1 and warehouse_id=$2', [it.product_id, p.warehouse_id, tr.toString()]);
+    await q('update purchase_items set received_qty=received_qty+$2 where id=$1', [it.id, l.qty]); value = value.plus(D(l.qty).mul(it.price)); batches.push(b!);
+    for (const w of await q('update stock_subscriptions set notified_at=now() where product_id=$1 and notified_at is null returning phone', [it.product_id])) { const [n] = await q('select name from products where id=$1', [it.product_id]); await notify(q, { phone: w.phone }, 'back_in_stock', { product: n!.name.uz }); }
+  }
+  if (!batches.length) throw bad('Qabul qilinadigan miqdorni kiriting');
+  const [open] = await q('select 1 from purchase_items where purchase_id=$1 and received_qty<qty', [id]); await q('update purchase_orders set status=$2 where id=$1', [id, open ? 'partial' : 'received']);
+  const [sp] = await q('select payment_days from suppliers where id=$1', [p.supplier_id]);
+  const [inv] = await q("insert into invoices(no,kind,supplier_id,purchase_id,currency,rate,amount,due_date,hold) values ($1,'payable',$2,$3,$4,$5,$6,current_date+$7::int,$8) returning id,no", [await nextNo(q, 'YH'), p.supplier_id, id, p.currency, p.rate, m2(value), sp!.payment_days, over]);
+  if (over) await requestApproval(q, 'purchase_mismatch', `${p.no}: buyurtmadagidan ko‘p keldi`, { invoiceId: inv!.id }, null, s.id);
+  await spreadCosts(q, id); await audit(q, s.id, 'purchase.receive', 'purchase', id, null, { batches: batches.map((b) => b.code), value: m2(value) }); return q('select id,code,unit_cost,unit_cost_usd,expires_at from batches where id=any($1)', [batches.map((b) => b.id)]);
+}
+/** Fraxt, boj, broker va boshqa xarajatni partiyalarga vazn yoki qiymat bo'yicha taqsimlaydi. */
+export async function spreadCosts(q: Q, id: string) {
+  const [p] = await q('select * from purchase_orders where id=$1', [id]); const bs = await q('select * from batches where purchase_id=$1 order by id for update', [id]); if (!bs.length) return;
+  const add = new Map<string, any>(bs.map((b) => [b.id, D(0)]));
+  for (const c of await q('select * from landed_costs where purchase_id=$1 order by created_at', [id])) {
+    const usd = c.currency === 'USD' ? D(c.amount) : D(c.amount).div(c.rate); const w = (b: Row) => (c.method === 'weight' ? D(b.received_qty) : D(b.received_qty).mul(b.base_cost_usd)); const all = sumBy(bs, (b) => w(b)); if (all.lte(0)) continue;
+    for (const b of bs) {
+      const share = usd.mul(w(b)).div(all); add.set(b.id, add.get(b.id).plus(share)); const [sold] = await q('select coalesce(sum(qty-returned_qty) filter (where at<$2),0) v from sale_lots where batch_id=$1', [b.id, c.created_at]);
+      await q('insert into batch_costs(landed_cost_id,batch_id,amount_usd,sold_part_uzs) values ($1,$2,$3,$4) on conflict (landed_cost_id,batch_id) do update set amount_usd=$3', [c.id, b.id, q6(share), m2(share.div(b.received_qty).mul(sold!.v).mul(p!.rate))]);
+    }
+  }
+  for (const b of bs) { const u = D(b.base_cost_usd).plus(add.get(b.id).div(b.received_qty)); await q('update batches set unit_cost_usd=$2,unit_cost=$3 where id=$1', [b.id, q6(u), q6(u.mul(p!.rate))]); }
+}
+// ── Ko'chirish, hisobdan chiqarish, inventarizatsiya ──
+const lines = (q: Q, id: string) => q('select * from stock_doc_lines where doc_id=$1 order by product_id,id', [id]);
+export async function sendTransfer(q: Q, s: Staff, from: number, to: number, ls: { productId: string; batchId: string; qty: string }[]) {
+  if (from === to) throw bad('Boshqa omborni tanlang'); const [d] = await q("insert into stock_docs(no,kind,status,warehouse_id,to_warehouse_id,created_by) values ($1,'transfer','sent',$2,$3,$4) returning *", [await nextNo(q, 'KCH'), from, to, s.id]);
+  for (const l of [...ls].sort((a, b) => (a.productId < b.productId ? -1 : 1))) { await q('insert into stock_doc_lines(doc_id,product_id,batch_id,qty) values ($1,$2,$3,$4)', [d!.id, l.productId, l.batchId, l.qty]); await stock.takeBatch(q, l.productId, l.batchId, from, l.qty, { no: d!.no, kind: 'transfer_out', user: s.id }); await stock.lockTotal(q, l.productId, to); await q('update stock_totals set in_transit=in_transit+$3 where product_id=$1 and warehouse_id=$2', [l.productId, to, l.qty]); }
+  await audit(q, s.id, 'transfer.send', 'stock_doc', d!.id); return d!;
+}
+export async function receiveTransfer(q: Q, s: Staff, id: string, got: Record<string, string>) {
+  const d = await one(q, "select * from stock_docs where id=$1 and kind='transfer' for update", [id]); if (d.status !== 'sent') throw conflict('Ko‘chirish allaqachon qabul qilingan');
+  let diff = false; for (const l of await lines(q, id)) { const n = got[l.id] ?? l.qty; if (D(n).gt(l.qty)) throw bad('Jo‘natilgandan ko‘p qabul qilib bo‘lmaydi'); if (!D(n).eq(l.qty)) diff = true; await stock.lockTotal(q, l.product_id, d.to_warehouse_id); await q('update stock_totals set in_transit=in_transit-$3 where product_id=$1 and warehouse_id=$2', [l.product_id, d.to_warehouse_id, l.qty]); if (D(n).gt(0)) await stock.putBatch(q, l.product_id, l.batch_id, d.to_warehouse_id, n, { no: d.no, kind: 'transfer_in', user: s.id }); await q('update stock_doc_lines set received=$2 where id=$1', [l.id, n]); }
+  await q('update stock_docs set status=$2,closed_at=now() where id=$1', [id, diff ? 'received_diff' : 'received']); await audit(q, s.id, 'transfer.receive', 'stock_doc', id, null, { diff });
+}
+export async function askWriteoff(q: Q, s: Staff, wh: number, l: { productId: string; batchId: string; qty: string }, reason: string, photo?: string) {
+  const [d] = await q("insert into stock_docs(no,kind,status,warehouse_id,reason,photo,created_by) values ($1,'writeoff','pending',$2,$3,$4,$5) returning *", [await nextNo(q, 'HCH'), wh, reason, photo ?? null, s.id]);
+  await q('insert into stock_doc_lines(doc_id,product_id,batch_id,qty) values ($1,$2,$3,$4)', [d!.id, l.productId, l.batchId, l.qty]);
+  // Zararlangan tovar tasdiq kutilayotganda ham sotilmasin
+  const [b] = await q('select b.code,b.unit_cost,p.name,s.quarantine from batches b join products p on p.id=b.product_id join batch_stock s on s.batch_id=b.id and s.warehouse_id=$2 where b.id=$1', [l.batchId, wh]); if (!b) throw bad('Bu omborda bunday partiya yo‘q');
+  const extra = D(l.qty).minus(b.quarantine); if (extra.gt(0)) await stock.quarantine(q, l.productId, l.batchId, wh, extra.toString(), { no: d!.no, kind: 'quarantine', user: s.id, note: reason });
+  await requestApproval(q, 'writeoff', `${d!.no}: ${b.name.uz}, ${D(l.qty).toString()} kg. ${reason}`, { docId: d!.id }, m2(D(l.qty).mul(b.unit_cost)), s.id); return d!;
+}
+export async function doWriteoff(q: Q, id: string, user: string, ok: boolean) {
+  const d = await one(q, "select * from stock_docs where id=$1 and kind='writeoff' for update", [id]); if (d.status !== 'pending') throw conflict('Hujjat yopilgan');
+  if (ok) for (const l of await lines(q, id)) await stock.takeBatch(q, l.product_id, l.batch_id, d.warehouse_id, l.qty, { no: d.no, kind: 'writeoff', user, note: d.reason }, true);
+  await q('update stock_docs set status=$2,approved_by=$3,closed_at=now() where id=$1', [id, ok ? 'done' : 'rejected', user]);
+}
+export async function startCount(q: Q, s: Staff, wh: number, category?: number) {
+  const [d] = await q("insert into stock_docs(no,kind,status,warehouse_id,created_by) values ($1,'count','counting',$2,$3) returning *", [await nextNo(q, 'INV'), wh, s.id]);
+  await q('insert into stock_doc_lines(doc_id,product_id,batch_id) select $1,b.product_id,b.id from batch_stock x join batches b on b.id=x.batch_id join products p on p.id=b.product_id where x.warehouse_id=$2 and x.qty>0 and ($3::int is null or p.category_id=$3)', [d!.id, wh, category ?? null]); return d!;
+}
+/** Kutilgan son sanash paytida eslab qolinadi: keyingi sotuvlar farqqa kirmaydi, savdo to'xtamaydi. */
+export async function countLine(q: Q, s: Staff, id: string, line: string, counted: string) {
+  const d = await one(q, "select * from stock_docs where id=$1 and kind='count' for update", [id]); if (d.status !== 'counting') throw conflict('Sanoq yopilgan'); const l = await one(q, 'select * from stock_doc_lines where id=$1 and doc_id=$2', [line, id]);
+  const [b] = await q('select qty from batch_stock where batch_id=$1 and warehouse_id=$2', [l.batch_id, d.warehouse_id]); await q('update stock_doc_lines set counted=$2,expected=$3,counted_at=now(),counted_by=$4 where id=$1', [line, counted, b?.qty ?? 0, s.id]);
+}
+export async function submitCount(q: Q, s: Staff, id: string) { const d = await one(q, "update stock_docs set status='pending' where id=$1 and kind='count' and status='counting' returning *", [id]); const [x] = await q('select count(*) filter (where counted is not null)::int n, coalesce(sum(abs(counted-expected)),0) diff from stock_doc_lines where doc_id=$1', [id]); if (!x!.n) throw bad('Hali hech narsa sanalmagan'); await requestApproval(q, 'count', `${d.no}: ${x!.n} partiya sanaldi, farq ${D(x!.diff).toString()} kg`, { docId: id }, null, s.id); }
+export async function closeCount(q: Q, id: string, user: string, ok: boolean) {
+  const d = await one(q, "select * from stock_docs where id=$1 and kind='count' for update", [id]); if (d.status !== 'pending') throw conflict('Hujjat yopilgan'); const ls = (await lines(q, id)).filter((l) => l.counted != null);
+  if (!ok) { await q("update stock_docs set status='counting' where id=$1", [id]); return; } if (ls.some((l) => l.counted_by === user)) throw denied('Sanagan xodim natijani o‘zi tasdiqlay olmaydi');
+  for (const l of ls) { const diff = D(l.counted).minus(l.expected); const doc = { no: d.no, kind: 'count', user }; if (diff.gt(0)) await stock.putBatch(q, l.product_id, l.batch_id, d.warehouse_id, diff.toString(), doc); if (diff.lt(0)) await stock.takeBatch(q, l.product_id, l.batch_id, d.warehouse_id, diff.neg().toString(), doc); }
+  await q("update stock_docs set status='done',approved_by=$2,closed_at=now() where id=$1", [id, user]); await audit(q, user, 'count.approve', 'stock_doc', id);
+}
