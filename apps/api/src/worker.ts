@@ -1,6 +1,7 @@
 import { Db, emit, notify, notifyStaff, setting, audit, type Q } from './core.ts';
 import { cancelOrder, orderFull } from './sales.service.ts';
 import { sweepExpired } from './stock.service.ts';
+import { pumpFiscal, syncInvoices } from './tax.service.ts';
 import { num } from '@amil/shared';
 
 const log = (what: string, e: unknown) => console.error(`[worker] ${what}:`, e instanceof Error ? e.message : e);
@@ -36,7 +37,7 @@ async function once(db: Db, key: string, fn: (q: Q) => Promise<unknown>) { await
 export function startWorker(db: Db) {
   let busy = false; const tick = async () => { if (busy) return; busy = true; try {
     const h = Number(new Intl.DateTimeFormat('en-GB', { hour: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Tashkent' }).format(new Date()));
-    for (const [n, f] of [['band', () => db.tx(expireReservations)], ['javobsiz buyurtma', () => db.tx(escalate)], ['xabarlar', () => flushNotifications(db)], ['kunlik', async () => { if (h >= 8) await once(db, 'daily', daily); }], ['kechki hisobot', async () => { if (h >= 21) await once(db, 'evening', evening); }]] as [string, () => Promise<unknown>][]) await f().catch((e) => log(n, e)); } finally { busy = false; } };
+    for (const [n, f] of [['band', () => db.tx(expireReservations)], ['javobsiz buyurtma', () => db.tx(escalate)], ['xabarlar', () => flushNotifications(db)], ['fiskal chek', () => pumpFiscal(db)], ['hisob-faktura holati', () => syncInvoices(db)], ['kunlik', async () => { if (h >= 8) await once(db, 'daily', daily); }], ['kechki hisobot', async () => { if (h >= 21) await once(db, 'evening', evening); }]] as [string, () => Promise<unknown>][]) await f().catch((e) => log(n, e)); } finally { busy = false; } };
   void pullCbuRate(db); void tick(); const a = setInterval(tick, 15000); const b = setInterval(() => void pullCbuRate(db), 6 * 36e5); return () => { clearInterval(a); clearInterval(b); };
 }
 export { audit, orderFull };

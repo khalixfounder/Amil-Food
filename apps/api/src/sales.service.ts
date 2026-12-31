@@ -1,6 +1,7 @@
 import { D, sumBy, m2, q6, bad, conflict, denied, notFound, one, nextNo, emit, audit, setting, currentRate, notify, notifyStaff, requestApproval, type Q, type Row, type Staff } from './core.ts';
 import * as stock from './stock.service.ts';
 import * as money from './money.service.ts';
+import { fiscalSale, fiscalReturn } from './tax.service.ts';
 import { FIXED_UNITS } from '@amil/shared';
 
 /** Narx: shaxsiy → ulgurji pog'ona (tasdiqlangan kompaniya) → asosiy; aksiya arzonroq bo'lsa o'sha. */
@@ -118,7 +119,7 @@ export async function shipOrder(q: Q, id: string, user: string | null, lines?: S
 }
 export async function deliverOrder(q: Q, id: string, user: string | null) {
   const o = await lockOrder(q, id); if (o.status !== 'shipped') throw conflict('Buyurtma hali jo‘natilmagan');
-  await q("update orders set status='delivered' where id=$1", [id]); await money.closeIfPaid(q, id); await audit(q, user, 'order.deliver', 'order', id); await emit(q, 'order', { id });
+  await q("update orders set status='delivered' where id=$1", [id]); await money.closeIfPaid(q, id); await fiscalSale(q, id, user); await audit(q, user, 'order.deliver', 'order', id); await emit(q, 'order', { id });
 }
 export async function cancelOrder(q: Q, id: string, reason: string, user: string | null) {
   const o = await lockOrder(q, id); if (!['new', 'confirmed', 'picking', 'partial'].includes(o.status)) throw conflict('Bu bosqichda bekor qilib bo‘lmaydi, qaytarish hujjatini oching');
@@ -130,7 +131,7 @@ export type RetLine = { itemId: string; qty: string };
 /** Qaytarish: asl buyurtma, asl narx va asl partiyaga bog'lanadi. void=true — kassada bekor qilish, tovar darrov sotuvga qaytadi. */
 export async function returnItems(q: Q, id: string, lines: RetLine[], refund: 'cash' | 'advance', reason: string, user: string, opt: { void?: boolean; shift?: Row | null } = {}) {
   const o = await lockOrder(q, id); if (!['partial', 'shipped', 'delivered', 'closed'].includes(o.status)) throw conflict('Bu buyurtmadan qaytarish mumkin emas');
-  if (refund === 'advance' && !o.company_id) throw bad('Avansga o‘tkazish uchun mijoz tanlangan bo‘lishi kerak'); let sum = D(0);
+  if (refund === 'advance' && !o.company_id) throw bad('Avansga o‘tkazish uchun mijoz tanlangan bo‘lishi kerak'); let sum = D(0); const back: { item: string; qty: string; amount: string }[] = [];
   for (const l of [...lines].sort((a, b) => (a.itemId < b.itemId ? -1 : 1))) {
     const it = await one(q, 'select * from order_items where id=$1 and order_id=$2 for update', [l.itemId, id]); const max = D(it.shipped_qty).minus(it.returned_qty); if (D(l.qty).lte(0)) continue; if (D(l.qty).gt(max)) throw bad(`Ko‘pi bilan ${max.toString()} kg qaytariladi`);
     let left = D(l.qty);
@@ -138,7 +139,7 @@ export async function returnItems(q: Q, id: string, lines: RetLine[], refund: 'c
       if (left.lte(0)) break; const free = D(lot.qty).minus(lot.returned_qty); const n = left.gt(free) ? free : left;
       await stock.putBatch(q, it.product_id, lot.batch_id, o.warehouse_id, q6(n), { no: o.no, kind: opt.void ? 'void' : 'return', user, note: reason }, !opt.void); await q('update sale_lots set returned_qty=returned_qty+$2 where id=$1', [lot.id, n.toString()]); left = left.minus(n);
     }
-    const amt = D(m2(D(it.returned_qty).plus(l.qty).mul(it.price))).minus(m2(D(it.returned_qty).mul(it.price))); sum = sum.plus(amt);
+    const amt = D(m2(D(it.returned_qty).plus(l.qty).mul(it.price))).minus(m2(D(it.returned_qty).mul(it.price))); sum = sum.plus(amt); back.push({ item: it.id, qty: l.qty, amount: m2(amt) });
     await q('update order_items set returned_qty=returned_qty+$2 where id=$1', [it.id, l.qty]);
     await q('insert into returns(no,order_id,order_item_id,qty,amount,refund,reason,user_id) values ($1,$2,$3,$4,$5,$6,$7,$8)', [await nextNo(q, 'QYT'), id, it.id, l.qty, m2(amt), refund, reason, user]);
   }
@@ -147,7 +148,7 @@ export async function returnItems(q: Q, id: string, lines: RetLine[], refund: 'c
   const rate = await currentRate(q); const cr = await money.addPayment(q, { company: o.company_id, order: id, kind: 'return', method: 'advance', amount: m2(sum), rate, note: reason, user });
   const left = await money.allocate(q, cr.id, await q("select * from invoices where order_id=$1 and status='open' order by created_at", [id]), rate);
   if (D(left).gt(0) && refund === 'cash') await money.addPayment(q, { direction: 'out', company: o.company_id, order: id, shift: opt.shift?.id, account: await money.accountFor(q, 'cash', 'UZS', o.warehouse_id), refundOf: cr.id, kind: 'refund', method: 'cash', amount: left, rate, note: reason, user });
-  if (opt.void) await q("update orders set status='cancelled',cancel_reason=$2 where id=$1", [id, reason]);
+  if (opt.void) await q("update orders set status='cancelled',cancel_reason=$2 where id=$1", [id, reason]); await fiscalReturn(q, id, back, refund, user);
   await audit(q, user, opt.void ? 'sale.void' : 'order.return', 'order', id, null, { sum: m2(sum), refund, reason }); await emit(q, 'order', { id }); return { amount: m2(sum), refunded: refund === 'cash' ? left : '0.00' };
 }
 
@@ -177,7 +178,7 @@ export async function posSale(q: Q, staff: Staff, i: PosIn): Promise<Row> {
   const pays: Row[] = []; for (const p of real) pays.push(await money.addPayment(q, { company: i.company, order: o.id, shift: shift.id, account: await money.accountFor(q, p.method, p.currency, shift.warehouse_id), method: p.method, currency: p.currency, amount: p.amount, rate: o.rate, user: staff.id }));
   if (change.gt(0)) { let left = change; for (const p of pays.filter((x) => x.method === 'cash')) { if (left.lte(0)) break; const n = left.gt(p.amount_uzs) ? D(p.amount_uzs) : left; await money.addPayment(q, { direction: 'out', company: i.company, order: o.id, shift: shift.id, account: await money.accountFor(q, 'cash', 'UZS', shift.warehouse_id), refundOf: p.id, kind: 'change', method: 'cash', amount: m2(n), rate: o.rate, user: staff.id }); left = left.minus(n); } }
   const inv = await shipPos(q, o, staff.id, pays, m2(adv)); void inv;
-  await q("update orders set status='delivered' where id=$1", [o.id]); await money.closeIfPaid(q, o.id); return { ...(await receipt(q, o.id)), change: m2(change.gt(0) ? change : 0), duplicate: false };
+  await q("update orders set status='delivered' where id=$1", [o.id]); await money.closeIfPaid(q, o.id); await fiscalSale(q, o.id, staff.id); return { ...(await receipt(q, o.id)), change: m2(change.gt(0) ? change : 0), duplicate: false };
 }
 async function shipPos(q: Q, o: Row, user: string, pays: Row[], adv: string) {
   for (const it of await q('select * from order_items where order_id=$1 order by product_id', [o.id])) {
@@ -194,7 +195,8 @@ export async function orderFull(q: Q, id: string, costs = false): Promise<Row> {
   const items = await q('select i.*,p.name,p.sku,p.slug,p.bag_kg,p.photo,p.e_code from order_items i join products p on p.id=i.product_id where order_id=$1 order by p.sort', [id]);
   const lots = await q('select l.order_item_id,l.batch_id,l.qty,l.returned_qty,b.code,b.expires_at,b.coa_url' + (costs ? ',l.unit_cost' : '') + ' from sale_lots l join batches b on b.id=l.batch_id join order_items i on i.id=l.order_item_id where i.order_id=$1 order by b.expires_at', [id]);
   const invoices = await q('select id,no,currency,amount,paid,due_date,status,created_at from invoices where order_id=$1 order by created_at', [id]); const payments = await q('select no,direction,kind,method,currency,amount,amount_uzs,created_at from payments where order_id=$1 order by created_at', [id]);
-  return { ...o, items: items.map((i) => ({ ...i, lots: lots.filter((l) => l.order_item_id === i.id) })), invoices, payments };
+  const fiscal = await q('select id,no,kind,status,total,terminal,number,sign,url,fiscal_at,error from fiscal_receipts where order_id=$1 order by created_at', [id]); const einvoices = await q('select id,no,status,total,doc_date,outer_no,corrects from einvoices where order_id=$1 order by created_at', [id]);
+  return { ...o, fiscal, einvoices, items: items.map((i) => ({ ...i, lots: lots.filter((l) => l.order_item_id === i.id) })), invoices, payments };
 }
 export const receipt = (q: Q, id: string) => orderFull(q, id);
 export { requestApproval, notifyStaff };

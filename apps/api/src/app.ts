@@ -11,6 +11,7 @@ import { ShopController } from './shop.controller.ts';
 import { OrdersController, PosController, StockController, PurchasesController, TripsController } from './work.controller.ts';
 import { FinanceController } from './finance.controller.ts';
 import { AdminController } from './admin.controller.ts';
+import { TaxController, OneCController } from './tax.controller.ts';
 
 @Catch() class Errors implements ExceptionFilter {
   catch(e: any, host: ArgumentsHost) {
@@ -21,10 +22,10 @@ import { AdminController } from './admin.controller.ts';
   }
 }
 // Buyurtmalar kontrolleri mijoz yo'llaridan alohida (/staff/orders)
-@Module({ controllers: [AuthController, ShopController, OrdersController, PosController, StockController, PurchasesController, TripsController, FinanceController, AdminController], providers: [Db, AccessGuard, Reflector] }) export class AppModule {}
+@Module({ controllers: [AuthController, ShopController, OrdersController, PosController, StockController, PurchasesController, TripsController, FinanceController, AdminController, TaxController, OneCController], providers: [Db, AccessGuard, Reflector] }) export class AppModule {}
 
 export async function createApp() {
-  const app = await NestFactory.create<NestExpressApplication>(AppModule, { logger: ['error', 'warn'], bodyParser: false }); app.set('trust proxy', 1); app.disable('x-powered-by'); app.useBodyParser('json', { limit: '600kb' }); app.use(cookieParser());
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { logger: ['error', 'warn'], bodyParser: false }); app.set('trust proxy', 1); app.disable('x-powered-by'); app.useBodyParser('json', { limit: '600kb' }); app.useBodyParser('raw', { type: (r: any) => /^\/api\/(1c_exchange|tax\/1c\/upload)\b/.test(r.url), limit: '12mb' }); app.use(cookieParser()); // 1C fayllari xom holda keladi
   const allowed = new Set([process.env.SITE_URL ?? 'http://localhost:4200']);
   app.use((req: any, res: any, next: () => void) => { res.setHeader('x-content-type-options', 'nosniff'); res.setHeader('cache-control', 'no-store'); const o = req.headers.origin; if (o && !['GET', 'HEAD'].includes(req.method) && !allowed.has(o) && process.env.NODE_ENV === 'production') return res.status(403).json({ code: 'ORIGIN', message: 'So‘rov manbasi noto‘g‘ri' }); next(); });
   app.setGlobalPrefix('api'); app.useGlobalFilters(new Errors()); app.enableShutdownHooks(); return app;

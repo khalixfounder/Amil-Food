@@ -8,14 +8,14 @@ import pg from 'pg';
 const root = process.env.DATABASE_URL ?? ''; if (!/test/.test(new URL(root).pathname)) throw new Error('Testlar faqat nomida “test” bor bazada ishlaydi');
 const name = `amil_test_${basename(process.argv[1]!, '.test.ts')}`; if (!/^[a-z_]+$/.test(name)) throw new Error('Test fayli nomi noto‘g‘ri');
 { const c = new pg.Client({ connectionString: root }); await c.connect(); await c.query(`drop database if exists ${name} with (force)`); await c.query(`create database ${name}`); await c.end(); }
-const url = new URL(root); url.pathname = `/${name}`; process.env.DATABASE_URL = url.toString(); process.env.TELEGRAM_BOT_TOKEN = '123:test'; process.env.TELEGRAM_API = 'http://127.0.0.1:9';
+const url = new URL(root); url.pathname = `/${name}`; process.env.DATABASE_URL = url.toString(); process.env.TELEGRAM_BOT_TOKEN = '123:test'; process.env.SECRET_KEY = 'faqat-test-uchun'; process.env.TELEGRAM_API = 'http://127.0.0.1:9';
 const { migrate } = await import('../src/migrate.ts'); const { createApp, realtime } = await import('../src/app.ts'); const { Db } = await import('../src/core.ts'); const { seedBase, seedUsers, DEMO_PASSWORD } = await import('../src/seed.ts'); 
 await migrate(); const app = await createApp(); await app.listen(0, '127.0.0.1'); const db = app.get(Db); const base = `${await app.getUrl()}/api`; const stopWs = await realtime(app.getHttpServer(), db); const q = db.q;
 export { base, db, q, DEMO_PASSWORD };
 type R = { s: number; b: any; cookie: string };
 export const call = async (m: string, p: string, body?: unknown, cookie = ''): Promise<R> => { const r = await fetch(base + p, { method: m, headers: { 'content-type': 'application/json', cookie }, body: body === undefined ? undefined : JSON.stringify(body) }); const t = await r.text(); let b: any = t; try { b = JSON.parse(t); } catch {} return { s: r.status, b, cookie: (r.headers.getSetCookie()[0] ?? '').split(';')[0]! }; };
 export const ok = (r: R) => { assert.ok(r.s < 300, `${r.s} ${JSON.stringify(r.b)}`); return r.b; };
-export const staff = async (n: number) => { const l = ok(await call('POST', '/auth/staff/login', { phone: `+9989000000${String(n).padStart(2, '0')}`, password: DEMO_PASSWORD })); const v = await call('POST', '/auth/staff/verify', { challenge: l.challenge, code: l.devCode }); ok(v); return v.cookie; };
+export const staff = async (n: number) => { await q('delete from otp_codes where phone=$1', [`+9989000000${String(n).padStart(2, '0')}`]); const l = ok(await call('POST', '/auth/staff/login', { phone: `+9989000000${String(n).padStart(2, '0')}`, password: DEMO_PASSWORD })); const v = await call('POST', '/auth/staff/verify', { challenge: l.challenge, code: l.devCode }); ok(v); return v.cookie; };
 /** Saytdan buyurtma: kirish yo'q, faqat ism va telefon. */
 export const site = (phone: string, slug: string, qty: number, extra: object = {}) => call('POST', '/orders', { name: 'Sayt mijozi', phone, lines: [{ productId: P[slug], unit: 'bag', qty }], method: 'cash', delivery: 'pickup', key: randomUUID(), ...extra });
 export let dir = '', mgr = '', kas = '', store = '', acc = ''; export const P: Record<string, string> = {}; export let supplier = ''; export const far = '2028-06-01', near = '2027-06-01';
@@ -25,7 +25,7 @@ export const open = async (slug: string) => Number((await q('select on_hand-rese
 export const sale = (slug: string, unit: string, qty: number | string, extra: object = {}, cookie = kas) => call('POST', '/pos/sales', { key: randomUUID(), lines: [{ productId: P[slug], unit, qty }], payments: [{ method: 'cash', amount: 1e9 }], ...extra }, cookie);
 export const company = async (name: string, limit: number, phone: string) => { const c = ok(await call('POST', '/customers', { name, phone, contact: 'Test' }, mgr)); ok(await call('POST', `/customers/${c.id}`, { creditLimit: limit, paymentDays: 14 }, dir)); return c.id as string; };
 
-await db.q("insert into exchange_rates values (current_date,'cbu',12500)"); await db.tx((t) => seedBase(t, true)); await db.tx(seedUsers); for (const r of await q('select id,slug from products')) P[r.slug] = r.id; await q('update products set offline_quota=0,min_price=null'); await q("insert into warehouses(name) values ('Ikkinchi ombor')");
+await db.q("insert into exchange_rates values (current_date,'cbu',12500)"); await db.tx((t) => seedBase(t, true)); await db.tx(seedUsers); for (const r of await q('select id,slug from products')) P[r.slug] = r.id; await q('update products set offline_quota=0,min_price=null'); await q('update modules set enabled=true'); await q("insert into warehouses(name) values ('Ikkinchi ombor')");
 [dir, mgr, kas, store, acc] = await Promise.all([2, 3, 4, 5, 7].map(staff)) as any; supplier = ok(await call('POST', '/purchases/suppliers', { name: 'Test yetkazib beruvchi' }, dir)).id; ok(await call('POST', '/pos/shift/open', { uzs: 100000 }, kas)); await q("update products set price=15000 where slug='kartoshka-kraxmali'"); await q('delete from price_tiers');
 after(async () => { stopWs(); await app.close(); });
 

@@ -36,5 +36,5 @@ export function Footer() {
     <div className="foot-t"><Link href={href('')}><img src="/logo-white.svg" alt="Amil Food" width={476} height={242} loading="lazy" /></Link><p>{l('Mahsulotingizning teksturasi bizdan boshlanadi.', 'Текстура вашего продукта начинается с нас.', 'The texture of your product starts with us.')}</p>
       <div className="foot-c"><p className="foot-p">{phones(config).map((p) => <a key={p} className="foot-tel" href={tel(p)}>{p}</a>)}</p><div><a href={config.telegram} rel="noopener" target="_blank"><Icon n="send" size={18} />{tgName(config.telegram)}</a><Link className="hot" href={href('/aloqa')}>{l('So‘rov qoldirish', 'Оставить заявку', 'Send a request')}</Link><Link className="hot" href={`/${lang === 'en' ? 'uz' : lang}/boshqaruv`} prefetch={false}>{l('Kompaniya kabineti', 'Кабинет компании', 'Company cabinet')}</Link></div></div></div>
     <nav className="foot-m" aria-label={l('Qo‘shimcha', 'Дополнительно', 'More')}>{more.map(([p, t]) => <Link key={p} href={href(p)}>{t}</Link>)}</nav>
-    <div className="foot-e"><span>{config.address[lang]}</span><span>© {new Date().getFullYear()} Amil Food</span></div></div></footer>;
+    <div className="foot-e"><span>{config.address[lang]}</span></div></div></footer>;
 }

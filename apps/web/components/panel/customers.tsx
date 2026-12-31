@@ -4,6 +4,7 @@ import { Phone } from '../phone';
 import { Icon } from '../icons';
 import { call, useLoad } from '@/lib/client';
 import { Ava, Box, Empty, F, Money, Search, Seg, Sheet, Strip, Table, Tag, Top, day, iso, num, useAct, useErr, useFind, usePanel, useWatch, type Row } from './kit';
+import { BuyerTab } from './tax-parts';
 import { State, useWords } from './orders';
 
 /** Saytdan (keyinroq Telegram botdan) buyurtma bergan odam shu ro'yxatga o'zi qo'shiladi. */
@@ -22,7 +23,7 @@ export function Customers() {
       { h: t('Qayerdan', 'Откуда'), low: true, v: (x) => <From s={x.source} /> },
       { h: t('Buyurtma', 'Заказов'), r: true, v: (x) => (x.orders ? num(x.orders) : '') },
       { h: t('Oxirgisi', 'Последний'), r: true, low: true, v: (x) => <span className="nw">{day(x.last_order)}</span> },
-      { h: t('Xaridi', 'Купил на'), r: true, top: true, v: (x) => (x.blacklist === 'block' ? <Tag c="bad">{t('Qora ro‘yxat', 'Чёрный список')}</Tag> : Number(x.bought) ? <b className="nw">{sum(x.bought)}</b> : <Tag>{t('Hali olmagan', 'Ещё не покупал')}</Tag>) }]} />
+      { h: t('Xaridi', 'Купил на'), r: true, top: (x) => x.blacklist === 'block' || !Number(x.bought), v: (x) => (x.blacklist === 'block' ? <Tag c="bad">{t('Qora ro‘yxat', 'Чёрный список')}</Tag> : Number(x.bought) ? <b className="nw">{sum(x.bought)}</b> : <Tag>{t('Hali olmagan', 'Ещё не покупал')}</Tag>) }]} />
     {path[0] && <Customer id={path[0]} close={() => go('mijozlar')} changed={d.reload} />}{add && <Add close={() => setAdd(false)} done={(id) => { setAdd(false); d.reload(); go(`mijozlar/${id}`); }} />}</>;
 }
 
@@ -33,15 +34,15 @@ function Add({ close, done }: { close: () => void; done: (id: string) => void })
 }
 
 function Customer({ id, close, changed }: { id: string; close: () => void; changed: () => void }) {
-  const { t, sum, can, go, me } = usePanel(); const w = useWords(); const err = useErr(); const d = useLoad<Row>(`customers/${id}`, [id]); useWatch('order money', d.reload); const [g, setG] = useState<'orders' | 'info' | 'price'>('orders'); const c = d.data; const ok = () => { d.reload(); changed(); };
+  const { t, sum, can, go, me } = usePanel(); const w = useWords(); const err = useErr(); const d = useLoad<Row>(`customers/${id}`, [id]); useWatch('order money', d.reload); const [g, setG] = useState<'orders' | 'info' | 'req' | 'price'>('orders'); const c = d.data; const ok = () => { d.reload(); changed(); };
   if (!c) return <Sheet t={t('Mijoz', 'Клиент')} close={close}>{d.error ? <Empty n="lock" t={err(d.error)} /> : <div className="p-sk" />}</Sheet>; const k = c.contacts[0]; const owe = Number(c.debt.debt);
   return <Sheet wide ava t={c.name} sub={<>{k?.name && k.name !== c.name && <>{k.name}, </>}{k && <a className="plain" href={`tel:${k.phone}`}>{k.phone}</a>}</>} close={close}>
     <Strip o={[{ l: t('Buyurtmalar', 'Заказы'), n: c.orders_n }, { l: t('Jami xaridi', 'Всего купил'), n: Math.round(Number(c.bought)), f: (v) => sum(v) }, { l: t('Oxirgi buyurtma', 'Последний заказ'), v: day(c.last_order) || t('Yo‘q', 'Нет') }]} />
     {c.blacklist !== 'none' && <div className={`box ${c.blacklist === 'block' ? 'bad' : 'warn'}`}>{c.blacklist === 'block' ? t('Qora ro‘yxatda. Bu mijozga sotib bo‘lmaydi.', 'В чёрном списке. Продажа закрыта.') : t('Ehtiyot belgisi qo‘yilgan. Nasiyaga berishdan oldin tekshiring.', 'Отмечен предупреждением. Проверьте перед продажей в долг.')}</div>}
     <div className="acts">{can('orders.write') && c.blacklist !== 'block' && <button className="btn leaf" onClick={() => go(`buyurtmalar/yangi/${id}`)}><Icon n="plus" size={18} />{t('Buyurtma ochish', 'Создать заказ')}</button>}{can('debts.read') && me.modules.includes('debts') && <button className="btn ghost" onClick={() => go(`qarzlar/${id}`)}><Icon n="receipt" size={18} />{owe > 0 ? <>{t('Qarzi', 'Долг')}: {sum(owe)}</> : t('Qarz kartasi', 'Карточка долга')}</button>}</div>
-    <Seg v={g} set={setG} label={t('Bo‘lim', 'Раздел')} o={[['orders', t('Buyurtmalari', 'Заказы')], ...(can('customers.write') ? [['info', t('Ma’lumoti', 'Данные')] as ['info', string]] : []), ...(can('prices.write') ? [['price', t('Shaxsiy narxi', 'Личные цены'), c.prices.length || undefined] as ['price', string, number?]] : [])]} />
+    <Seg v={g} set={setG} label={t('Bo‘lim', 'Раздел')} o={[['orders', t('Buyurtmalari', 'Заказы')], ...(can('customers.write') ? [['info', t('Ma’lumoti', 'Данные')] as ['info', string]] : []), ...(can('customers.write') && me.modules.includes('tax') ? [['req', t('Rekvizitlari', 'Реквизиты')] as ['req', string]] : []), ...(can('prices.write') ? [['price', t('Shaxsiy narxi', 'Личные цены'), c.prices.length || undefined] as ['price', string, number?]] : [])]} />
     {g === 'orders' && (c.orders.length ? <div className="lst">{c.orders.map((o: Row) => { const b = <><div><b>{o.no}</b><small>{day(o.created_at, true)}, {w.ch(o.channel)}</small></div><span className="acts"><b className="nw">{sum(o.total)}</b><State s={o.status} /></span></>; return can('orders.read') ? <button className="ln" key={o.id} onClick={() => go(`buyurtmalar/${o.id}`)}>{b}</button> : <div className="ln" key={o.id}>{b}</div>; })}</div> : <Empty n="bag" t={t('Hali buyurtma bermagan', 'Заказов ещё не было')} />)}
-    {g === 'info' && <Info c={c} done={ok} />}{g === 'price' && <OwnPrice c={c} done={ok} />}</Sheet>;
+    {g === 'info' && <Info c={c} done={ok} />}{g === 'req' && <BuyerTab c={c} done={ok} />}{g === 'price' && <OwnPrice c={c} done={ok} />}</Sheet>;
 }
 
 function Info({ c, done }: { c: Row; done: () => void }) {

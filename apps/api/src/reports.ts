@@ -1,7 +1,7 @@
 import PDFDocument from 'pdfkit';
 import { existsSync } from 'node:fs';
 import type { Q, Row } from './core.ts';
-import { num } from '@amil/shared';
+import { PAY_KIND, num } from '@amil/shared';
 
 type Col = { key: string; name: string; type?: 'num' | 'money' | 'pct' | 'date' }; export type Report = { name: string; costs?: boolean; columns: Col[]; sql: string };
 const N = '(l.qty-l.returned_qty)'; const J = 'from sale_lots l join order_items i on i.id=l.order_item_id join orders o on o.id=i.order_id join products p on p.id=i.product_id'; const W = "where (l.at at time zone 'Asia/Tashkent')::date between $1 and $2";
@@ -17,7 +17,7 @@ export const REPORTS: Record<string, Report> = {
   cashflow: { name: 'Pul oqimi', columns: [c('account', 'Hisob'), c('cur', 'Valyuta'), c('kind', 'Turi'), c('i', 'Kirim', 'money'), c('o', 'Chiqim', 'money')], sql: `select a.name account,a.currency cur,p.kind,coalesce(sum(amount) filter (where direction='in'),0) i,coalesce(sum(amount) filter (where direction='out'),0) o from payments p join cash_accounts a on a.id=p.account_id where (p.created_at at time zone 'Asia/Tashkent')::date between $1 and $2 group by a.id,p.kind order by a.id,p.kind` },
   suppliers: { name: 'Yetkazib beruvchilar', costs: true, columns: [c('name', 'Yetkazib beruvchi'), c('n', 'Xarid', 'num'), c('kg', 'Kelgan kg', 'num'), c('diff', 'Farq, kg', 'num'), c('late', 'O‘rtacha kechikish, kun', 'num')], sql: `select s.name,count(distinct o.id) n,sum(i.received_qty) kg,sum(i.received_qty-i.qty) filter (where o.status='received') diff,round(avg((select min(b.received_at)::date from batches b where b.purchase_id=o.id)-o.eta),1) late from purchase_orders o join suppliers s on s.id=o.supplier_id join purchase_items i on i.purchase_id=o.id where o.created_at::date between $1 and $2 group by s.id order by kg desc nulls last` },
 };
-export const runReport = (q: Q, key: string, from: string, to: string, lang = 'uz') => q(lang === 'ru' ? REPORTS[key]!.sql.replace(/(\w+\.name)->>'uz'/g, "coalesce(nullif($1->>'ru',''),$1->>'uz')") : REPORTS[key]!.sql, [from, to]);
+export const runReport = async (q: Q, key: string, from: string, to: string, lang = 'uz') => { const rows = await q(lang === 'ru' ? REPORTS[key]!.sql.replace(/(\w+\.name)->>'uz'/g, "coalesce(nullif($1->>'ru',''),$1->>'uz')") : REPORTS[key]!.sql, [from, to]); return key === 'cashflow' ? rows.map((r) => ({ ...r, kind: PAY_KIND[r.kind]?.[lang === 'ru' ? 1 : 0] ?? r.kind })) : rows; };
 const show = (v: unknown, t?: Col['type']) => (v == null ? '—' : t === 'date' ? String(v).slice(0, 10).split('-').reverse().join('.') : t === 'pct' ? `${num(v as string, 1)} %` : t ? num(v as string, t === 'money' ? 0 : 1) : String(v));
 export const PDF_FONT = [process.env.PDF_FONT, '/System/Library/Fonts/Supplemental/Arial.ttf', '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf', '/usr/share/fonts/dejavu/DejaVuSans.ttf'].find((f) => f && existsSync(f));
 export function reportPdf(r: Report, rows: Row[], from: string, to: string): Promise<Buffer> {

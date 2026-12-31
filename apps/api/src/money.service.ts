@@ -1,3 +1,4 @@
+import { num } from '@amil/shared';
 import { D, sumBy, m2, bad, conflict, one, nextNo, emit, currentRate, setting, type Q, type Row } from './core.ts';
 
 export async function accountFor(q: Q, method: string, currency: string, wh: number | null): Promise<number> {
@@ -72,6 +73,11 @@ export async function shiftTotals(q: Q, s: Row) {
   const get = (c: string) => rows.find((r) => r.method === 'cash' && r.currency === c)?.amount ?? '0';
   const [n] = await q("select count(*)::int sales, coalesce(sum(total),0) total from orders where shift_id=$1 and status<>'cancelled'", [s.id]);
   return { rows, sales: n!.sales, total: n!.total, expected_uzs: m2(D(s.opening_uzs).plus(get('UZS'))), expected_usd: m2(D(s.opening_usd).plus(get('USD'))) };
+}
+/** Hisobda bor pulgina chiqadi. Bir vaqtdagi ikki chiqim bitta pulni ikki marta ishlatmasin deb hisob qulflanadi. */
+export async function mustHave(q: Q, account: number, amount: string) {
+  await one(q, 'select id from cash_accounts where id=$1 for update', [account]); const a = (await accountBalances(q)).find((x) => x.id === account); if (!a) throw bad('Hisob yopilgan');
+  if (D(a.balance).lt(amount)) throw bad(`Pul yetmaydi. ${a.name}: ${num(a.balance, 2)} ${a.currency === 'USD' ? '$' : 'so‘m'}`, 'NO_FUNDS');
 }
 export async function accountBalances(q: Q) {
   return q(`select a.*, (coalesce((select sum(case when direction='in' then amount else -amount end) from payments p where p.account_id=a.id),0))::numeric(18,2) balance from cash_accounts a where active order by id`);

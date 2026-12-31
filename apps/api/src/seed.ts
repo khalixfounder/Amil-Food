@@ -7,13 +7,13 @@ import { createPurchase, receivePurchase, spreadCosts } from './supply.service.t
 import { posSale, createOrder, confirmOrder, shipOrder, deliverOrder } from './sales.service.ts';
 import * as money from './money.service.ts';
 import { CATS, PRODUCTS, TEMPLATES, MODULES } from './seed-data.ts';
-import { ROLES, INDUSTRIES } from '@amil/shared';
+import { ADVANCED, ROLES, INDUSTRIES } from '@amil/shared';
 
 const L = (t: readonly [string, string, string]) => ({ uz: t[0], ru: t[1], en: t[2] });
 /** Rol, modul, sozlama, shablon va katalog. Mahsulot faqat bo'sh bazaga yoziladi. */
 export async function seedBase(q: Q, prices: boolean) {
   for (const r of ROLES) await q('insert into roles(key,name,permissions,rank) values ($1,$2,$3,$4) on conflict (key) do nothing', [r.key, r.name, r.permissions, r.rank]);
-  for (const [k, uz, ru, locked] of MODULES) await q('insert into modules(key,name,locked) values ($1,$2,$3) on conflict do nothing', [k, { uz, ru }, locked]); for (const [k, [uz, ru]] of Object.entries(TEMPLATES)) await q('insert into templates values ($1,$2,$3) on conflict do nothing', [k, uz, ru]);
+  for (const [k, uz, ru, locked] of MODULES) await q('insert into modules(key,name,locked,enabled) values ($1,$2,$3,$4) on conflict do nothing', [k, { uz, ru }, locked, !ADVANCED.includes(k)]); for (const [k, [uz, ru]] of Object.entries(TEMPLATES)) await q('insert into templates values ($1,$2,$3) on conflict do nothing', [k, uz, ru]);
   const S = { phone: '+998 99 127-87-07', phone2: '+998 88 799-99-92', telegram: 'https://t.me/Amylfooduz', address: L(['Toshkent viloyati, Yangiyo‘l, Lazzat ko‘chasi, 1-uy', 'Ташкентская область, Янгиюль, улица Лаззат, дом 1', '1 Lazzat street, Yangiyul, Tashkent region']), guest_price: 'from', demo: prices, reserve_hours: 24, min_margin_pct: 3, expense_limit: 1000000, rate_alert_pct: 2, delivery: { fee: 250000, freeFrom: 15000000 }, debt_days: { remind: 3, block: 7, problem: 30 }, rate_source: 'cbu', site_warehouse: 1, content: {} };
   for (const [k, v] of Object.entries(S)) await q('insert into settings(key,value) values ($1,$2) on conflict do nothing', [k, JSON.stringify(v)]);
   if ((await q('select 1 from products limit 1'))[0]) return false;

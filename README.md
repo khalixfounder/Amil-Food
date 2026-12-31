@@ -31,9 +31,14 @@ Testlar haqiqiy PostgreSQL ustida, alohida `amil_test_*` bazalarida yuradi va is
 
 **Sayt** o‘zbek, rus va ingliz tillarida. Mijoz ro‘yxatdan o‘tmaydi: ism va telefon yozib buyurtma beradi. Buyurtma kabinetdagi “Buyurtmalar”ga tushadi, mijozning o‘zi “Mijozlar” ro‘yxatiga qo‘shiladi. Telefon raqami bir xil bo‘lsa, yangi mijoz ochilmaydi.
 
-**Kabinet** bo‘limlari: Bosh oyna, Mahsulotlar, Buyurtmalar, Kassa, So‘rovlar, Mijozlar, Qarzlar, Ombor, Xaridlar, Yetkazish, Pul va xarajat, Hisobotlar, Tasdiqlar, Xodimlar, Sozlamalar. Har xodim faqat o‘z lavozimiga ochilgan bo‘limlarni ko‘radi.
+**Kabinet** “Oddiy” ko‘rinishda ochiladi: Bosh oyna, Mahsulotlar, Buyurtmalar, Kassa, So‘rovlar, Mijozlar, Qarzlar, Ombor, Pul va xarajat, Xodimlar, Sozlamalar. Har xodim faqat o‘z lavozimiga ochilgan bo‘limlarni ko‘radi. “Tasdiqlar” faqat ruxsat kutayotgan so‘rov bo‘lsa chiqadi.
+
+Hisobotlar, Xaridlar, Yetkazish, Soliq va 1C, Omborlararo ko‘chirish, Partiya va muddat boshida yashirin turadi. Super Admin ularni “Sozlamalar → Funksiyalar”da bittalab yoki “To‘liq” tugmasi bilan yoqadi. O‘chirilgan funksiyaning ma’lumoti o‘chmaydi.
 
 - Yangi mahsulot “Saytga chiqarish” yoqilsa darrov saytda ko‘rinadi, o‘chirilsa faqat kabinetda turadi.
+- Yangi yuk kelsa, Ombordagi “Tovar keldi” yoki mahsulot yonidagi “+” bosilib, kilosi yoziladi. Qoldiq darrov ko‘payadi.
+- Inventarizatsiyada har mahsulotga bitta son yoziladi. Yozilmagani o‘zgarmaydi, sanagandan keyingi savdo farqqa qo‘shilmaydi. Super Adminniki darrov, boshqa xodimniki Rahbar tasdig‘idan keyin kuchga kiradi.
+- Mahsulotni faqat Super Admin butunlay o‘chiradi. Eski chek va hisobotlarda nomi qoladi.
 - Mijozlar va Qarzlar alohida bo‘lim: birida aloqa, buyurtma va shaxsiy narx, ikkinchisida hisob, to‘lov, va’da va limit.
 - Har xodim o‘z telefoni va parolini o‘zi almashtiradi. Super Admin istalgan xodimning ma’lumoti va parolini o‘zgartiradi.
 - Excel va hisobot PDF fayllarini faqat Super Admin yuklab oladi. Buni server ham tekshiradi, har yuklash tarixga yoziladi.
@@ -58,11 +63,22 @@ scripts          Lokal baza va ishga tushirish
 | `SITE_URL` | Saytning tashqi manzili |
 | `API_URL` | Sayt API’ni qayerdan oladi. Yig‘ish (`build`) paytida ham kerak |
 | `API_PORT`, `API_HOST` | API porti va manzili, odatda `4250` va `127.0.0.1` |
+| `SECRET_KEY` | Didox, kassa va 1C kalitlarini bazada shifrlash uchun uzun tasodifiy matn. Almashtirilsa, kalitlar qayta kiritiladi |
 | `ESKIZ_TOKEN`, `ESKIZ_FROM` | SMS yuborish (Eskiz). Bularsiz xodim kabinetga kira olmaydi |
 | `TELEGRAM_BOT_TOKEN` | Telegram orqali xabar yuborish |
 | `PDF_FONT` | Kirill harfli TTF shrift yo‘li, serverda Arial yoki DejaVu bo‘lmasa |
 
 Ishga tushirish: `npm run build`, keyin `npm start -w @amil/api` va `npm start -w @amil/web`. Baza jadvallari API yonganda o‘zi yangilanadi.
+
+## Soliq va 1C
+
+Bo‘lim “Sozlamalar → Funksiyalar”da yoqiladi, ulanishlar “Soliq va 1C → Ulanish”da kiritiladi.
+
+- **Elektron hisob-faktura** Didox orqali. Didox bergan hamkor kaliti va kompaniya paroli kerak. Kabinet hujjatni tayyorlab yuboradi, E-IMZO bilan imzolash Didox’ning o‘zida qilinadi.
+- **Fiskal chek** uchun soliqda ro‘yxatdan o‘tgan kassa kerak. Kassa dasturi ulansa, chek o‘zi ketadi. Ulanmasa, kassa chiqargan chekning QR kodi savdoga biriktiriladi.
+- **1C** bilan CommerceML almashinuvi: 1C’dagi “Обмен с сайтом” sozlamasiga `<sayt>/api/1c_exchange` manzili va kabinetda berilgan login-parol yoziladi.
+
+Uchala ulanish soxta serverlar bilan sinalgan. Haqiqiy kalitlar bilan hali sinalmagan.
 
 ## Keyinchalik Telegram bot
 
@@ -82,7 +98,7 @@ POST /api/orders
 
 ## Hali qilinmagan
 
-Payme, Click va Uzum to‘lovi, fiskal kassa, elektron hisob-faktura, 1C va marketpleyslar bilan ulanish. Bular uchun xizmatlarning shartnomasi va kalitlari kerak. Kassa cheki ichki chek hisoblanadi.
+Payme, Click va Uzum to‘lovi, marketpleyslar bilan ulanish va Telegram bot. To‘lov xizmatlari uchun shartnoma va kalitlar kerak. Fiskal kassa ulanmaguncha kassa cheki ichki chek hisoblanadi.
 
 ## Litsenziyalar
 

@@ -1,4 +1,5 @@
-import { D, sumBy, m2, q6, bad, conflict, denied, one, nextNo, emit, audit, requestApproval, notify, currentRate, type Q, type Row, type Staff } from './core.ts';
+import { D, sumBy, m2, q6, bad, can, conflict, denied, one, nextNo, emit, audit, requestApproval, notify, currentRate, type Q, type Row, type Staff } from './core.ts';
+import { num } from '@amil/shared';
 import * as stock from './stock.service.ts';
 
 export async function createPurchase(q: Q, s: Staff, i: { supplierId: string; warehouseId: number; currency: string; rate?: string; eta?: string; note?: string; items: { productId: string; qty: string; price: string }[] }) {
@@ -7,7 +8,7 @@ export async function createPurchase(q: Q, s: Staff, i: { supplierId: string; wa
   let sum = D(0); for (const x of i.items) { sum = sum.plus(D(x.qty).mul(x.price)); await q('insert into purchase_items(purchase_id,product_id,qty,price) values ($1,$2,$3,$4)', [p!.id, x.productId, x.qty, x.price]); }
   await audit(q, s.id, 'purchase.create', 'purchase', p!.id, null, { no: p!.no, sum: m2(sum), currency: i.currency });
   if (s.rank >= 90) await approvePurchase(q, p!.id, s.id);
-  else { const [sp] = await q('select name from suppliers where id=$1', [i.supplierId]); await requestApproval(q, 'purchase', `${p!.no}: ${sp!.name}, ${m2(sum)} ${i.currency}`, { purchaseId: p!.id }, m2(i.currency === 'USD' ? sum.mul(rate) : sum), s.id); }
+  else { const [sp] = await q('select name from suppliers where id=$1', [i.supplierId]); await requestApproval(q, 'purchase', `${p!.no}: ${sp!.name}, ${num(m2(sum), 2)} ${i.currency === 'USD' ? '$' : 'so‘m'}`, { purchaseId: p!.id }, m2(i.currency === 'USD' ? sum.mul(rate) : sum), s.id); }
   return p!;
 }
 export async function approvePurchase(q: Q, id: string, user: string) {
@@ -15,6 +16,24 @@ export async function approvePurchase(q: Q, id: string, user: string) {
   await q("update purchase_orders set status='in_transit',approved_by=$2 where id=$1", [id, user]);
   for (const it of await q('select * from purchase_items where purchase_id=$1 order by product_id', [id])) { await stock.lockTotal(q, it.product_id, p.warehouse_id); await q('update stock_totals set in_transit=in_transit+$3 where product_id=$1 and warehouse_id=$2', [it.product_id, p.warehouse_id, it.qty]); await q("update tasks set status='done' where ref=$1 and status='open'", [`low:${it.product_id}:${p.warehouse_id}`]); await emit(q, 'stock', { productId: it.product_id, public: true }); }
   await audit(q, user, 'purchase.approve', 'purchase', id);
+}
+/** “Kelganda xabar bering” deganlarga aytadi. */
+async function tellWaiting(q: Q, product: string) { for (const w of await q('update stock_subscriptions set notified_at=now() where product_id=$1 and notified_at is null returning phone', [product])) { const [n] = await q('select name from products where id=$1', [product]); await notify(q, { phone: w.phone }, 'back_in_stock', { product: n!.name.uz }); } }
+/** Xaridsiz partiya. Tannarx yozilmasa shu mahsulotning oxirgisi, muddat yozilmasa yaroqlilik oyi olinadi. */
+async function newBatch(q: Q, s: Staff, product: string, qty: string, cost?: string | null, expiresAt?: string | null): Promise<string> {
+  if (expiresAt && Date.parse(expiresAt) <= Date.now()) throw bad('Yaroqlilik muddati o‘tgan yukni qabul qilib bo‘lmaydi', 'EXPIRED'); const [last] = await q('select unit_cost from batches where product_id=$1 and unit_cost>0 order by received_at desc limit 1', [product]); const c = cost && can(s, 'costs.read') ? cost : last?.unit_cost ?? '0'; const usd = q6(D(c).div(await currentRate(q)));
+  const [b] = await q('insert into batches(code,product_id,received_qty,expires_at,base_cost_usd,unit_cost_usd,unit_cost) select $1,id,$3,coalesce($4::date,(current_date+make_interval(months=>shelf_months))::date),$5,$5,$6 from products where id=$2 returning id', [await nextNo(q, 'P'), product, qty, expiresAt ?? null, usd, q6(c)]); return b!.id;
+}
+const alive = (q: Q, id: string) => one(q, 'select id,name from products where id=$1 and deleted_at is null', [id], 'Mahsulot topilmadi');
+/** Kelgan tovarni to'g'ridan-to'g'ri omborga qo'shish. */
+export async function intake(q: Q, s: Staff, wh: number, items: { productId: string; qty: string; cost?: string | null; expiresAt?: string | null }[], note?: string, key?: string) {
+  if (key) { const [was] = await q('select id,no from stock_docs where key=$1', [key]); if (was) return was; }
+  await one(q, 'select id from warehouses where id=$1 and active', [wh], 'Ombor topilmadi'); const [d] = await q("insert into stock_docs(no,kind,status,warehouse_id,reason,created_by,approved_by,closed_at,key) values ($1,'intake','done',$2,$3,$4,$4,now(),$5) returning id,no", [await nextNo(q, 'KRM'), wh, note || null, s.id, key ?? null]);
+  for (const i of [...items].sort((a, b) => (a.productId < b.productId ? -1 : 1))) {
+    await alive(q, i.productId); const b = await newBatch(q, s, i.productId, i.qty, i.cost, i.expiresAt); await q('insert into stock_doc_lines(doc_id,product_id,batch_id,qty) values ($1,$2,$3,$4)', [d!.id, i.productId, b, i.qty]);
+    await stock.putBatch(q, i.productId, b, wh, i.qty, { no: d!.no, kind: 'receipt', user: s.id, note }); await tellWaiting(q, i.productId); await audit(q, s.id, 'stock.intake', 'product', i.productId, null, { qty: i.qty, no: d!.no, ...(i.cost && can(s, 'costs.read') ? { cost: i.cost } : {}) });
+  }
+  return d!;
 }
 export async function receivePurchase(q: Q, s: Staff, id: string, lines: { itemId: string; qty: string; expiresAt: string; code?: string; location?: string }[]) {
   const p = await one(q, 'select * from purchase_orders where id=$1 for update', [id]); if (!['in_transit', 'partial'].includes(p.status)) throw conflict('Yuk qabul qilishga tayyor emas');
@@ -27,7 +46,7 @@ export async function receivePurchase(q: Q, s: Staff, id: string, lines: { itemI
     await stock.putBatch(q, it.product_id, b!.id, p.warehouse_id, l.qty, { no: p.no, kind: 'receipt', user: s.id }); const tr = left.lt(l.qty) ? (left.gt(0) ? left : D(0)) : D(l.qty);
     await q('update stock_totals set in_transit=greatest(in_transit-$3,0) where product_id=$1 and warehouse_id=$2', [it.product_id, p.warehouse_id, tr.toString()]);
     await q('update purchase_items set received_qty=received_qty+$2 where id=$1', [it.id, l.qty]); value = value.plus(D(l.qty).mul(it.price)); batches.push(b!);
-    for (const w of await q('update stock_subscriptions set notified_at=now() where product_id=$1 and notified_at is null returning phone', [it.product_id])) { const [n] = await q('select name from products where id=$1', [it.product_id]); await notify(q, { phone: w.phone }, 'back_in_stock', { product: n!.name.uz }); }
+    await tellWaiting(q, it.product_id);
   }
   if (!batches.length) throw bad('Qabul qilinadigan miqdorni kiriting');
   const [open] = await q('select 1 from purchase_items where purchase_id=$1 and received_qty<qty', [id]); await q('update purchase_orders set status=$2 where id=$1', [id, open ? 'partial' : 'received']);
@@ -67,7 +86,7 @@ export async function askWriteoff(q: Q, s: Staff, wh: number, l: { productId: st
   // Zararlangan tovar tasdiq kutilayotganda ham sotilmasin
   const [b] = await q('select b.code,b.unit_cost,p.name,s.quarantine from batches b join products p on p.id=b.product_id join batch_stock s on s.batch_id=b.id and s.warehouse_id=$2 where b.id=$1', [l.batchId, wh]); if (!b) throw bad('Bu omborda bunday partiya yo‘q');
   const extra = D(l.qty).minus(b.quarantine); if (extra.gt(0)) await stock.quarantine(q, l.productId, l.batchId, wh, extra.toString(), { no: d!.no, kind: 'quarantine', user: s.id, note: reason });
-  await requestApproval(q, 'writeoff', `${d!.no}: ${b.name.uz}, ${D(l.qty).toString()} kg. ${reason}`, { docId: d!.id }, m2(D(l.qty).mul(b.unit_cost)), s.id); return d!;
+  await requestApproval(q, 'writeoff', `${d!.no}: ${b.name.uz}, ${num(l.qty, 3)} kg. ${reason}`, { docId: d!.id }, m2(D(l.qty).mul(b.unit_cost)), s.id); return d!;
 }
 export async function doWriteoff(q: Q, id: string, user: string, ok: boolean) {
   const d = await one(q, "select * from stock_docs where id=$1 and kind='writeoff' for update", [id]); if (d.status !== 'pending') throw conflict('Hujjat yopilgan');
@@ -80,13 +99,30 @@ export async function startCount(q: Q, s: Staff, wh: number, category?: number) 
 }
 /** Kutilgan son sanash paytida eslab qolinadi: keyingi sotuvlar farqqa kirmaydi, savdo to'xtamaydi. */
 export async function countLine(q: Q, s: Staff, id: string, line: string, counted: string) {
-  const d = await one(q, "select * from stock_docs where id=$1 and kind='count' for update", [id]); if (d.status !== 'counting') throw conflict('Sanoq yopilgan'); const l = await one(q, 'select * from stock_doc_lines where id=$1 and doc_id=$2', [line, id]);
+  const d = await one(q, "select * from stock_docs where id=$1 and kind='count' for update", [id]); if (d.status !== 'counting') throw conflict('Inventarizatsiya yopilgan'); const l = await one(q, 'select * from stock_doc_lines where id=$1 and doc_id=$2', [line, id]);
   const [b] = await q('select qty from batch_stock where batch_id=$1 and warehouse_id=$2', [l.batch_id, d.warehouse_id]); await q('update stock_doc_lines set counted=$2,expected=$3,counted_at=now(),counted_by=$4 where id=$1', [line, counted, b?.qty ?? 0, s.id]);
 }
-export async function submitCount(q: Q, s: Staff, id: string) { const d = await one(q, "update stock_docs set status='pending' where id=$1 and kind='count' and status='counting' returning *", [id]); const [x] = await q('select count(*) filter (where counted is not null)::int n, coalesce(sum(abs(counted-expected)),0) diff from stock_doc_lines where doc_id=$1', [id]); if (!x!.n) throw bad('Hali hech narsa sanalmagan'); await requestApproval(q, 'count', `${d.no}: ${x!.n} partiya sanaldi, farq ${D(x!.diff).toString()} kg`, { docId: id }, null, s.id); }
-export async function closeCount(q: Q, id: string, user: string, ok: boolean) {
+/** Tez inventarizatsiya: har mahsulotga bitta son. Sanab bo'lgandan keyingi savdo (ago sekund ichida) farqqa kirmaydi.
+ *  Kami muddati yaqin partiyadan ayriladi, ortig'i eng yangisiga qo'shiladi. Super Adminniki darrov, xodimniki Rahbar tasdig'idan keyin kuchga kiradi. */
+export async function quickCount(q: Q, s: Staff, wh: number, items: { productId: string; counted: string; ago: number }[]) {
+  const [d] = await q("insert into stock_docs(no,kind,status,warehouse_id,created_by) values ($1,'count','pending',$2,$3) returning *", [await nextNo(q, 'INV'), wh, s.id]); const diffs: string[] = [];
+  for (const i of [...new Map(items.map((x) => [x.productId, x])).values()].sort((a, b) => (a.productId < b.productId ? -1 : 1))) {
+    const p = await alive(q, i.productId); const t = await stock.lockTotal(q, i.productId, wh); const [m] = await q('select coalesce(sum(qty),0) v from stock_movements where product_id=$1 and warehouse_id=$2 and at>now()-make_interval(secs=>$3)', [i.productId, wh, i.ago]); const diff = D(i.counted).minus(D(t.on_hand).minus(m!.v));
+    const bs = await q('select x.batch_id,x.qty,x.quarantine from batch_stock x join batches b on b.id=x.batch_id where b.product_id=$1 and x.warehouse_id=$2 and x.qty>0 order by b.expires_at,b.received_at,b.id for update of x', [i.productId, wh]); if (diff.isZero() && !bs.length) continue;
+    if (diff.gt(0) && !bs.length) bs.push({ batch_id: await newBatch(q, s, i.productId, diff.toString()), qty: '0', quarantine: '0' }); let left = diff;
+    const rows = bs.map((b, k) => { let part = D(0); if (diff.gt(0)) part = k === bs.length - 1 ? diff : D(0); else if (left.lt(0)) { const free = D(b.qty).minus(b.quarantine); part = (free.lt(left.neg()) ? free : left.neg()).neg(); left = left.minus(part); } return [b.batch_id, b.qty, D(b.qty).plus(part).toString()]; });
+    if (diff.lt(0) && left.lt(0)) throw bad(`${p.name.uz}: karantinda turgan tovardan kam yozib bo‘lmaydi`);
+    for (const [batch, was, now] of rows) await q('insert into stock_doc_lines(doc_id,product_id,batch_id,expected,counted,counted_at,counted_by) values ($1,$2,$3,$4,$5,now(),$6)', [d!.id, i.productId, batch, was, now, s.id]); if (!diff.isZero()) diffs.push(`${p.name.uz} ${diff.gt(0) ? '+' : '−'}${num(diff.abs().toString(), 3)} kg`);
+  }
+  if (!diffs.length || can(s, 'modules.write')) { await closeCount(q, d!.id, s.id, true, { self: true }); return { no: d!.no, changed: diffs.length, applied: true }; }
+  await requestApproval(q, 'count', `${d!.no}: ${diffs.slice(0, 3).join(', ')}${diffs.length > 3 ? ` va yana ${diffs.length - 3} ta` : ''}`, { docId: d!.id, quick: true }, null, s.id); return { no: d!.no, changed: diffs.length, applied: false };
+}
+export async function submitCount(q: Q, s: Staff, id: string) { const d = await one(q, "update stock_docs set status='pending' where id=$1 and kind='count' and status='counting' returning *", [id]); const [x] = await q('select count(*) filter (where counted is not null)::int n, coalesce(sum(abs(counted-expected)),0) diff from stock_doc_lines where doc_id=$1', [id]); if (!x!.n) throw bad('Hali hech narsa sanalmagan'); if (can(s, 'modules.write')) return closeCount(q, id, s.id, true, { self: true }); await requestApproval(q, 'count', `${d.no}: ${x!.n} partiya sanaldi, farq ${num(x!.diff, 3)} kg`, { docId: id }, null, s.id); }
+export async function closeCount(q: Q, id: string, user: string, ok: boolean, o: { self?: boolean; quick?: boolean } = {}) {
   const d = await one(q, "select * from stock_docs where id=$1 and kind='count' for update", [id]); if (d.status !== 'pending') throw conflict('Hujjat yopilgan'); const ls = (await lines(q, id)).filter((l) => l.counted != null);
-  if (!ok) { await q("update stock_docs set status='counting' where id=$1", [id]); return; } if (ls.some((l) => l.counted_by === user)) throw denied('Sanagan xodim natijani o‘zi tasdiqlay olmaydi');
+  if (!ok) { await q('update stock_docs set status=$2 where id=$1', [id, o.quick ? 'rejected' : 'counting']); return; } if (!o.self && ls.some((l) => l.counted_by === user)) throw denied('Sanagan xodim natijani o‘zi tasdiqlay olmaydi');
+  const [low] = await q("select p.name->>'uz' n,t.reserved,t.on_hand+sum(l.counted-l.expected) v from stock_doc_lines l join products p on p.id=l.product_id join stock_totals t on t.product_id=l.product_id and t.warehouse_id=$2 where l.doc_id=$1 and l.counted is not null group by p.id,t.reserved,t.quarantine,t.on_hand having t.on_hand+sum(l.counted-l.expected)<t.reserved+t.quarantine and sum(l.counted-l.expected)<0 limit 1", [id, d.warehouse_id]);
+  if (low) throw conflict(`${low.n}: inventarizatsiyadan keyin ${num(low.v, 3)} kg qoladi, buyurtmalarga esa ${num(low.reserved, 3)} kg band. Avval ortiqcha buyurtmani bekor qiling`, 'RESERVED');
   for (const l of ls) { const diff = D(l.counted).minus(l.expected); const doc = { no: d.no, kind: 'count', user }; if (diff.gt(0)) await stock.putBatch(q, l.product_id, l.batch_id, d.warehouse_id, diff.toString(), doc); if (diff.lt(0)) await stock.takeBatch(q, l.product_id, l.batch_id, d.warehouse_id, diff.neg().toString(), doc); }
   await q("update stock_docs set status='done',approved_by=$2,closed_at=now() where id=$1", [id, user]); await audit(q, user, 'count.approve', 'stock_doc', id);
 }

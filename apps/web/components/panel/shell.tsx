@@ -10,7 +10,7 @@ import { call, toast, useLoad, type ApiError } from '@/lib/client';
 import { tel, tgName } from '@/lib/i18n';
 
 const L = (f: () => Promise<object>, k: string) => lazy(async () => ({ default: (await f() as Record<string, ComponentType>)[k]! }));
-type Item = { k: string; g: number; i: IconName; uz: string; ru: string; can: string[]; mod?: string; C: ComponentType; badge?: 'orders' | 'approvals' | 'leads' };
+type Item = { k: string; g: number; i: IconName; uz: string; ru: string; can: string[]; mod?: string; C: ComponentType; badge?: 'orders' | 'approvals' | 'leads' | 'tax' };
 const NAV: Item[] = [
   { k: '', g: 0, i: 'dash', uz: 'Bosh oyna', ru: 'Главная', can: ['reports.read'], C: L(() => import('./home'), 'Home') },
   { k: 'mahsulotlar', g: 1, i: 'package', uz: 'Mahsulotlar', ru: 'Товары', can: ['catalog.read'], C: L(() => import('./products'), 'Products') },
@@ -23,13 +23,14 @@ const NAV: Item[] = [
   { k: 'xaridlar', g: 3, i: 'boxes', uz: 'Xaridlar', ru: 'Закупки', can: ['purchases.read'], mod: 'purchases', C: L(() => import('./purchases'), 'Purchases') },
   { k: 'yetkazish', g: 3, i: 'truck', uz: 'Yetkazish', ru: 'Доставка', can: ['trips.write', 'trips.own'], mod: 'trips', C: L(() => import('./trips'), 'Trips') },
   { k: 'pul', g: 4, i: 'wallet', uz: 'Pul va xarajat', ru: 'Деньги и расходы', can: ['cash.read'], mod: 'finance', C: L(() => import('./cash'), 'Cash') },
+  { k: 'soliq', g: 4, i: 'file', uz: 'Soliq va 1C', ru: 'Налоги и 1С', can: ['cash.write'], mod: 'tax', C: L(() => import('./tax'), 'Tax'), badge: 'tax' },
   { k: 'hisobotlar', g: 4, i: 'chart', uz: 'Hisobotlar', ru: 'Отчёты', can: ['reports.read'], mod: 'reports', C: L(() => import('./reports'), 'Reports') },
   { k: 'tasdiqlar', g: 4, i: 'done', uz: 'Tasdiqlar', ru: 'Согласования', can: ['approvals.decide'], C: L(() => import('./approvals'), 'Approvals'), badge: 'approvals' },
   { k: 'xodimlar', g: 5, i: 'user', uz: 'Xodimlar', ru: 'Сотрудники', can: ['users.write'], C: L(() => import('./team'), 'Team') },
   { k: 'sozlamalar', g: 5, i: 'settings', uz: 'Sozlamalar', ru: 'Настройки', can: ['modules.write', 'audit.read'], C: L(() => import('./setup'), 'Setup') },
 ];
 /** Telefonda pastki qatorga chiqadigan bo'limlar, muhimidan boshlab. */
-const TAB = ['', 'buyurtmalar', 'kassa', 'mijozlar', 'ombor', 'yetkazish', 'qarzlar', 'mahsulotlar'];
+const TAB = ['', 'buyurtmalar', 'kassa', 'ombor', 'mijozlar', 'yetkazish', 'qarzlar', 'mahsulotlar'];
 const allowed = (me: Me, x: Item) => x.can.some((c) => me.permissions.includes(c)) && (!x.mod || me.modules.includes(x.mod));
 
 export function Panel({ lang, path }: { lang: 'uz' | 'ru'; path: string[] }) {
@@ -37,12 +38,14 @@ export function Panel({ lang, path }: { lang: 'uz' | 'ru'; path: string[] }) {
   if (path[0] === 'taklif' && path[1]) return <Invite lang={lang} token={path[1]} />;
   if (me.error && me.error.status !== 401) return <div className="p-gate"><Empty n="warn" t={lang === 'uz' ? 'Server javob bermayapti' : 'Сервер не отвечает'}><button className="btn" onClick={me.reload}>{lang === 'uz' ? 'Qayta urinish' : 'Повторить'}</button></Empty></div>;
   if (me.error) return <Login lang={lang} done={me.reload} />; if (!me.data || !meta.data) return <div className="p-gate"><img src="/logo.svg" alt="Amil Food" width={150} height={76} /></div>;
-  return <Shell lang={lang} path={path} me={me.data} meta={meta.data} reloadMe={me.reload} />;
+  return <Shell lang={lang} path={path} me={me.data} meta={meta.data} reloadMe={() => { me.reload(); meta.reload(); }} />;
 }
 function Shell({ lang, path, me, meta, reloadMe }: { lang: 'uz' | 'ru'; path: string[]; me: Me; meta: Meta; reloadMe: () => void }) {
-  const r = useRouter(); const t = (uz: string, ru: string) => (lang === 'uz' ? uz : ru); const url = (p = '') => `/${lang}/boshqaruv${p ? `/${p}` : ''}`; const items = NAV.filter((x) => allowed(me, x)); const cur = items.find((x) => x.k === (path[0] ?? '')) ?? (path[0] ? null : items[0]); const [open, set] = useState(false); useEffect(() => set(false), [path.join('/')]);
-  const out = async () => { await call('auth/logout', { kind: 'staff' }).catch(() => {}); reloadMe(); }; const [my, setMy] = useState(false); const canO = me.permissions.includes('orders.read'), canL = me.permissions.includes('customers.write'), canA = me.permissions.includes('approvals.decide'); const o = useLoad<Row[]>(canO ? 'staff/orders?status=new' : null), l = useLoad<Row[]>(canL ? 'leads' : null), a = useLoad<Row[]>(canA ? 'approvals' : null); useWatch('order', o.reload); useWatch('lead', l.reload); useWatch('approval', a.reload);
-  const n = { orders: o.data?.length ?? 0, leads: l.data?.filter((x) => x.status === 'new').length ?? 0, approvals: a.data?.filter((x) => x.status === 'pending').length ?? 0 };
+  const r = useRouter(); const t = (uz: string, ru: string) => (lang === 'uz' ? uz : ru); const url = (p = '') => `/${lang}/boshqaruv${p ? `/${p}` : ''}`; const canA = me.permissions.includes('approvals.decide'); const a = useLoad<Row[]>(canA ? 'approvals' : null); useWatch('approval', a.reload); const waits = a.data?.filter((x) => x.status === 'pending').length ?? 0;
+  // “Tasdiqlar” faqat kutayotgan so'rov bo'lsa chiqadi: bo'sh bo'lim menyuni uzaytirmaydi
+  const items = NAV.filter((x) => allowed(me, x) && (x.k !== 'tasdiqlar' || waits > 0 || path[0] === x.k)); const cur = items.find((x) => x.k === (path[0] ?? '')) ?? (path[0] ? null : items[0]); const [open, set] = useState(false); useEffect(() => set(false), [path.join('/')]);
+  const out = async () => { await call('auth/logout', { kind: 'staff' }).catch(() => {}); reloadMe(); }; const [my, setMy] = useState(false); const canO = me.permissions.includes('orders.read'), canL = me.permissions.includes('customers.write'); const o = useLoad<Row[]>(canO ? 'staff/orders?status=new' : null), l = useLoad<Row[]>(canL ? 'leads' : null), x = useLoad<Row>(me.permissions.includes('cash.write') && me.modules.includes('tax') ? 'tax/count' : null); useWatch('order', o.reload); useWatch('tax order money', x.reload); useWatch('lead', l.reload);
+  const n = { orders: o.data?.length ?? 0, leads: l.data?.filter((x) => x.status === 'new').length ?? 0, approvals: waits, tax: x.data?.n ?? 0 };
   const nav = useRef<HTMLElement>(null); const [bar, setBar] = useState<{ y: number; h: number } | null>(null); useLayoutEffect(() => { const a = nav.current?.querySelector<HTMLElement>('[aria-current]'); setBar(a ? { y: a.offsetTop, h: a.offsetHeight } : null); a?.scrollIntoView({ block: 'nearest' }); }, [cur?.k, items.length, lang]);
   const link = (x: Item, tab = false) => <Link key={x.k} href={url(x.k)} aria-current={x === cur ? 'page' : undefined} data-g={!tab && items[items.indexOf(x) - 1] ? items[items.indexOf(x) - 1]!.g !== x.g : undefined}><Icon n={x.i} size={tab ? 22 : 19} /><span>{tab && x.k === '' ? t('Asosiy', 'Главная') : lang === 'uz' ? x.uz : x.ru}</span>{x.badge && n[x.badge] > 0 && <b>{n[x.badge]}</b>}</Link>; const tabs = TAB.map((k) => items.find((x) => x.k === k)).filter((x) => !!x).slice(0, 4);
   const C = cur?.C; return <PanelCtx value={{ me, meta, lang, path: path.slice(1), go: (p) => r.push(url(p)), url, reloadMe }}><div className="pn" data-pos={cur?.k === 'kassa'}>
@@ -54,7 +57,7 @@ function Shell({ lang, path, me, meta, reloadMe }: { lang: 'uz' | 'ru'; path: st
     <button className="p-veil" data-open={open} onClick={() => set(false)} aria-label={t('Menyuni yopish', 'Закрыть меню')} tabIndex={open ? 0 : -1} />
     <div className="p-bar"><Link href={url()}><img src="/logo.svg" alt="Amil Food" width={476} height={242} /></Link><button onClick={() => setMy(true)} aria-label={t('Mening ma’lumotim', 'Мои данные')}><Ava n={me.name} /></button></div>
     <nav className="p-tab" aria-label={t('Tez menyu', 'Быстрое меню')}>{tabs.map((x) => link(x, true))}<button aria-expanded={open} onClick={() => set(!open)}><Icon n="menu" size={22} /><span>{t('Menyu', 'Меню')}</span>{!tabs.includes(cur as Item) && <i />}</button></nav>
-    <main className="p-main" id="pm"><Suspense fallback={<div className="p-sk" />}>{C ? <C key={cur!.k} /> : <Empty n="lock" t={t('Bu bo‘lim sizga ochilmagan', 'Этот раздел вам недоступен')} d={t('Kerak bo‘lsa, Rahbardan ruxsat so‘rang.', 'Если он нужен, попросите доступ у руководителя.')} />}</Suspense></main>{my && <My close={() => setMy(false)} out={out} />}
+    <main className="p-main" id="pm"><Suspense fallback={<div className="p-sk" />}>{C ? <C key={cur!.k} /> : items.length ? <Empty n="lock" t={t('Bu bo‘lim sizga ochilmagan', 'Этот раздел вам недоступен')} d={t('Kerak bo‘lsa, Rahbardan ruxsat so‘rang.', 'Если он нужен, попросите доступ у руководителя.')} /> : <Empty n="lock" t={t('Ishingiz bo‘limi hozir o‘chirilgan', 'Ваш раздел сейчас выключен')} d={t('Rahbar uni Sozlamalar, Funksiyalar bo‘limidan yoqadi.', 'Руководитель включит его в Настройках, раздел «Функции».')} />}</Suspense></main>{my && <My close={() => setMy(false)} out={out} />}
   </div></PanelCtx>;
 }
 
