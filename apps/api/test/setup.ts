@@ -2,13 +2,15 @@
 import { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { basename } from 'node:path';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
 import pg from 'pg';
 // Har test fayli o'z bazasida ishlaydi, shuning uchun fayllar bir vaqtda yuradi: amil_test_savdo, amil_test_boshqaruv, amil_test_excel
 const root = process.env.DATABASE_URL ?? ''; if (!/test/.test(new URL(root).pathname)) throw new Error('Testlar faqat nomida “test” bor bazada ishlaydi');
 const name = `amil_test_${basename(process.argv[1]!, '.test.ts')}`; if (!/^[a-z_]+$/.test(name)) throw new Error('Test fayli nomi noto‘g‘ri');
 { const c = new pg.Client({ connectionString: root }); await c.connect(); await c.query(`drop database if exists ${name} with (force)`); await c.query(`create database ${name}`); await c.end(); }
-const url = new URL(root); url.pathname = `/${name}`; process.env.DATABASE_URL = url.toString(); process.env.TELEGRAM_BOT_TOKEN = '123:test'; process.env.SECRET_KEY = 'faqat-test-uchun'; process.env.TELEGRAM_API = 'http://127.0.0.1:9';
+const url = new URL(root); url.pathname = `/${name}`; process.env.DATABASE_URL = url.toString(); process.env.TELEGRAM_BOT_TOKEN = '123:test'; process.env.SECRET_KEY = 'faqat-test-uchun'; process.env.BACKUP_DIR = mkdtempSync(join(tmpdir(), 'amil-zaxira-')); process.env.TELEGRAM_API = 'http://127.0.0.1:9';
 const { migrate } = await import('../src/migrate.ts'); const { createApp, realtime } = await import('../src/app.ts'); const { Db } = await import('../src/core.ts'); const { seedBase, seedUsers, DEMO_PASSWORD } = await import('../src/seed.ts'); 
 await migrate(); const app = await createApp(); await app.listen(0, '127.0.0.1'); const db = app.get(Db); const base = `${await app.getUrl()}/api`; const stopWs = await realtime(app.getHttpServer(), db); const q = db.q;
 export { base, db, q, DEMO_PASSWORD };

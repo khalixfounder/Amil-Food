@@ -1,11 +1,13 @@
 import { Body, Controller, Get, Inject, Param, Post, Query, Res, StreamableFile } from '@nestjs/common';
 import type { Response } from 'express';
+import { createReadStream } from 'node:fs';
 import { hash } from '@node-rs/argon2';
 import { z } from 'zod';
 import { Db, StaffOnly, Me, parse, zId, zPos, zNum, zDate, zPhone, zPass, D, m2, q6, can, boss, bad, conflict, denied, one, audit, emit, sha, token, notify, currentRate, type Staff, type Row } from './core.ts';
 import { norm } from './shop.controller.ts';
 import { customerFor, unitFactor } from './sales.service.ts';
 import { removalOf, removeProduct, removeUser, userRemovalOf } from './remove.ts';
+import { backup, pathOf, state } from './backup.ts';
 import { ADVANCED, PERMISSIONS, UNIT_LABEL, INDUSTRIES, unitChain } from '@amil/shared';
 
 const i18n = z.object({ uz: z.string().max(6000).default(''), ru: z.string().max(6000).default(''), en: z.string().max(6000).default('') });
@@ -108,7 +110,11 @@ export class AdminController {
   @Post('admin/view') @StaffOnly('modules.write') async view(@Me() me: Staff, @Body() b: unknown) { const { simple } = parse(z.object({ simple: z.boolean() }), b); await this.db.tx(async (q) => { await q('update modules set enabled=locked or not ($1 and key=any($2))', [simple, ADVANCED]); await audit(q, me.id, 'module.view', 'module', null, null, { simple }); }); return { ok: true }; }
   @Post('admin/modules/:key') @StaffOnly('modules.write') async module(@Me() me: Staff, @Param('key') key: string, @Body() b: unknown) { const { enabled } = parse(z.object({ enabled: z.boolean() }), b); const m = await one(this.db.q, 'select * from modules where key=$1', [key]); if (m.locked) throw conflict('Bu modulsiz tizim ishlamaydi'); await this.db.q('update modules set enabled=$2 where key=$1', [key, enabled]); await audit(this.db.q, me.id, 'module.toggle', 'module', key, { enabled: m.enabled }, { enabled }); return { ok: true }; }
   @Post('admin/templates/:key') @StaffOnly('modules.write') async tpl(@Me() me: Staff, @Param('key') key: string, @Body() b: unknown) { const i = parse(z.object({ uz: z.string().min(3).max(1000), ru: z.string().min(3).max(1000) }), b); await one(this.db.q, 'update templates set uz=$2,ru=$3 where key=$1 returning key', [key, i.uz, i.ru]); await audit(this.db.q, me.id, 'template.update', 'template', key, null, i); return { ok: true }; }
-  @Get('audit') @StaffOnly('audit.read') audit(@Query() qs: any) { const i = parse(z.object({ entity: z.string().max(40).optional() }), qs); return this.db.q(`select a.id,a.at,a.action,a.entity,a.entity_id,a.before,a.after,u.name "user",coalesce(${SUBJECT},case when a.entity in ('product','user') then a.before->'name' end) subject from audit_log a left join users u on u.id=a.user_id where ($1::text is null or a.entity=$1) order by a.id desc limit 200`, [i.entity ?? null]); }
+  // ── Zaxira nusxa: ichida hamma ma'lumot bor, shuning uchun faqat Super Admin ──
+  @Get('admin/backups') @StaffOnly('modules.write') backups(@Me() me: Staff) { boss(me); return state(); }
+  @Post('admin/backups') @StaffOnly('modules.write') async backupNow(@Me() me: Staff) { boss(me); const c = await backup().catch((e) => { throw e?.getStatus ? e : bad(`Nusxa olinmadi: ${e.message}`, 'BACKUP'); }); await audit(this.db.q, me.id, 'backup.make', 'backup', c.name); return c; }
+  @Get('admin/backups/:name') @StaffOnly('modules.write') async backupFile(@Me() me: Staff, @Param('name') name: string, @Res({ passthrough: true }) res: Response) { boss(me); const f = pathOf(name); await audit(this.db.q, me.id, 'export.backup', 'export', name); res.set({ 'content-type': 'application/octet-stream', 'content-disposition': `attachment; filename="${name}"` }); return new StreamableFile(createReadStream(f)); }
+  @Get('audit') @StaffOnly('audit.read') audit(@Query() qs: any) { const i = parse(z.object({ entity: z.string().max(40).optional() }), qs); return this.db.q(`select a.id,a.at,a.action,a.entity,a.entity_id,a.before,a.after,u.name "user",coalesce(${SUBJECT},case when a.entity in ('product','user','company') then a.before->'name' end) subject from audit_log a left join users u on u.id=a.user_id where ($1::text is null or a.entity=$1) order by a.id desc limit 200`, [i.entity ?? null]); }
 
   // ── Excel: faqat Super Admin. Kim, qachon, nimani olgani jurnalda qoladi ──
   @Get('export/:key') @StaffOnly() async excel(@Me() me: Staff, @Param('key') key: string, @Query() qs: any, @Res({ passthrough: true }) res: Response) {

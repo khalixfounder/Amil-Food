@@ -1,5 +1,6 @@
 import { D, one, nextNo, audit, emit, bad, conflict, type Q, type Row } from './core.ts';
 import * as stock from './stock.service.ts';
+import { debtOf } from './money.service.ts';
 
 const HAS = (t: string, parent: string) => `exists(select 1 from ${t} i where i.${parent}=o.id and i.product_id=$1)`;
 /** O'chirishdan oldin ko'rsatiladi: nima xalaqit beradi, omborda qancha qolgan, eski savdosi bormi. */
@@ -45,4 +46,32 @@ export async function removeUser(q: Q, id: string, me: string, handTo: string | 
   await q('savepoint gone'); let keep = false; try { await q('delete from users where id=$1', [id]); } catch (e: any) { if (e.code !== '23503') throw e; await q('rollback to savepoint gone'); keep = true; }
   if (keep) await q("update users set status='dismissed',deleted_at=now(),phone='x-'||id,password_hash=null,invite_hash=null,invite_expires=null,telegram_id=null where id=$1", [id]);
   await audit(q, me, 'user.delete', 'user', id, { name: u.name, phone: u.phone, role: u.role }, null); return { ok: true, gone: !keep };
+}
+
+const companyOf = (q: Q, id: string, lock = '') => one(q, `select * from companies where id=$1 and deleted_at is null ${lock}`, [id], 'Mijoz topilmadi');
+/** Mijozni o'chirishga nima xalaqit beradi: tugamagan buyurtma, qarz yoki bizda turgan avansi. */
+export async function companyRemovalOf(q: Q, id: string): Promise<Row> {
+  const c = await companyOf(q, id); const d = await debtOf(q, id); const busy = await q("select no from orders where company_id=$1 and status in ('new','confirmed','picking','partial','shipped') order by created_at", [id]);
+  const [h] = await q('select exists(select 1 from orders where company_id=$1) or exists(select 1 from invoices where company_id=$1) or exists(select 1 from payments where company_id=$1) or exists(select 1 from einvoices where company_id=$1) v', [id]); return { id: c.id, name: c.name, busy, debt: d.debt, advance: d.advance, history: h!.v };
+}
+/** Savdosi yo'q mijoz bazadan o'chadi. Savdosi bori ro'yxatdan yo'qoladi, telefoni va STIRi bo'shaydi, eski hujjatlarda nomi qoladi. */
+export async function removeCompany(q: Q, id: string, user: string) {
+  const c = await companyOf(q, id, 'for update'); const r = await companyRemovalOf(q, id); if (r.busy.length) throw conflict(`Avval yakunlang yoki bekor qiling: ${r.busy.map((x: Row) => x.no).join(', ')}`, 'COMPANY_BUSY'); if (D(r.debt).gt(0)) throw conflict(`Mijozning ${D(r.debt).toFixed(0)} so‘m qarzi bor`, 'HAS_DEBT'); if (D(r.advance).gt(0)) throw conflict(`Mijozning bizda ${D(r.advance).toFixed(0)} so‘m avansi turibdi`, 'HAS_ADVANCE');
+  await q('delete from customer_prices where company_id=$1', [id]); await q('delete from promises where company_id=$1', [id]);
+  if (r.history) { await q('update contacts set active=false,telegram_id=null where company_id=$1', [id]); await q('update companies set deleted_at=now() where id=$1', [id]); }
+  else { const ks = (await q('select id from contacts where company_id=$1', [id])).map((x) => x.id); await q('update leads set contact_id=null where contact_id=any($1)', [ks]); await q('delete from sessions where contact_id=any($1)', [ks]); await q('update contacts set company_id=null where id=any($1) and exists(select 1 from orders o where o.contact_id=contacts.id)', [ks]); await q('delete from contacts where company_id=$1', [id]); await q('delete from companies where id=$1', [id]); }
+  await audit(q, user, 'company.delete', 'company', id, { name: c.name, inn: c.inn }, null); await emit(q, 'customer'); return { ok: true, gone: !r.history };
+}
+const KEY = "regexp_replace(regexp_replace(lower(name),'\\m(mchj|ooo|ооо|llc|xk|хк|aj|ао|ip|ип|yatt|oak)\\M','','g'),'[^[:alnum:]]','','g')";
+/** Nomi bir xil yozilgan (MCHJ, qo'shtirnoq va bo'sh joyni hisobga olmay) mijozlar. */
+export const twins = (q: Q) => q(`with x as (select id,name,created_at,${KEY} k from companies where deleted_at is null), y as (select x.*,(select phone from contacts t where t.company_id=x.id and t.active order by created_at limit 1) phone,(select count(*)::int from orders o where o.company_id=x.id) orders from x where length(k)>=3 and k in (select k from x group by k having count(*)>1))
+  select k,json_agg(json_build_object('id',id,'name',name,'phone',phone,'orders',orders,'created_at',created_at) order by orders desc,created_at) items from y group by k order by k limit 30`);
+/** `from` mijozning hamma narsasi `into`ga o'tadi: buyurtma, qarz, to'lov, telefon, narx. Keyin `from` o'chadi. */
+export async function mergeCompany(q: Q, from: string, into: string, user: string) {
+  if (from === into) throw bad('Boshqa mijozni tanlang'); for (const id of [from, into].sort()) await companyOf(q, id, 'for update'); const a = await companyOf(q, from), b = await companyOf(q, into);
+  await q("select set_config('amil.merge','on',true)"); for (const t of ['orders', 'invoices', 'payments', 'einvoices', 'promises', 'contacts']) await q(`update ${t} set company_id=$2 where company_id=$1`, [from, into]); await q("select set_config('amil.merge','off',true)");
+  await q('insert into customer_prices(company_id,product_id,price,currency,valid_to) select $2,product_id,price,currency,valid_to from customer_prices where company_id=$1 on conflict do nothing', [from, into]); await q('delete from customer_prices where company_id=$1', [from]); await q("update approvals set payload=replace(payload::text,$1,$2)::jsonb where payload::text like '%'||$1||'%'", [from, into]); await q('delete from companies where id=$1', [from]);
+  // Asosiy mijozda bo'sh turgan maydonlar ikkinchisidan to'ldiriladi
+  const F = ['inn', 'address', 'industry', 'legal_name', 'vat_code', 'vat_status', 'bank_account', 'mfo', 'director', 'contract_no', 'contract_date', 'manager_id']; await q(`update companies set ${F.map((f, i) => `${f}=$${i + 2}`).join(',')},credit_limit=greatest(credit_limit,$${F.length + 2}),blacklist=case when 'block' in (blacklist,$${F.length + 3}) then 'block' when 'warn' in (blacklist,$${F.length + 3}) then 'warn' else 'none' end where id=$1`, [into, ...F.map((f) => (b[f] === null || b[f] === '' ? a[f] : b[f]) ?? null), a.credit_limit, a.blacklist]);
+  await audit(q, user, 'company.merge', 'company', into, { name: a.name }, { name: b.name }); await emit(q, 'customer'); await emit(q, 'money'); return { ok: true, id: into };
 }

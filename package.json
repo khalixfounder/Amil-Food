@@ -12,6 +12,7 @@
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "seed": "node scripts/with-db.mjs npm run seed -w @amil/api",
+    "restore": "node scripts/with-db.mjs node scripts/restore.mjs",
     "test": "node scripts/with-db.mjs npm test -w @amil/api",
     "build": "npm run build -w @amil/api && npm run build -w @amil/web",
     "typecheck": "npm run typecheck --workspaces --if-present"

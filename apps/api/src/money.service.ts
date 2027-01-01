@@ -1,5 +1,5 @@
-import { num } from '@amil/shared';
-import { D, sumBy, m2, bad, conflict, one, nextNo, emit, currentRate, setting, type Q, type Row } from './core.ts';
+import { num, VOIDABLE } from '@amil/shared';
+import { D, sumBy, m2, bad, conflict, denied, audit, one, nextNo, emit, currentRate, setting, type Q, type Row, type Staff } from './core.ts';
 
 export async function accountFor(q: Q, method: string, currency: string, wh: number | null): Promise<number> {
   const kind = method === 'cash' ? 'cash' : method === 'card' ? 'card' : method === 'online' ? 'online' : 'bank';
@@ -81,4 +81,22 @@ export async function mustHave(q: Q, account: number, amount: string) {
 }
 export async function accountBalances(q: Q) {
   return q(`select a.*, (coalesce((select sum(case when direction='in' then amount else -amount end) from payments p where p.account_id=a.id),0))::numeric(18,2) balance from cash_accounts a where active order by id`);
+}
+const STORNO = (p: string) => `exists(select 1 from payments s where s.refund_of=${p}.id and s.kind='storno')`; export const VOIDED = STORNO('p');
+/** Xato yozilgan pulni qaytarish: hisobga teskari yozuv tushadi, yopilgan qarz qayta ochiladi. Xodim faqat bugungi o'z yozuvini, Rahbar istalganini bekor qiladi. */
+export async function voidPayment(q: Q, id: string, me: Staff, reason: string) {
+  const p = await one(q, `select p.*,a.name account,${VOIDED} voided,(p.user_id=$2 and p.created_at>=current_date) mine from payments p left join cash_accounts a on a.id=p.account_id where p.id=$1`, [id, me.id], 'Yozuv topilmadi'); if (!VOIDABLE.includes(p.kind)) throw bad('Savdo puli “Cheklar” yoki “Buyurtmalar”dan qaytariladi', 'VOID_KIND');
+  if (me.rank < 90 && !p.mine) throw denied('O‘zingizning bugungi yozuvingiznigina bekor qila olasiz. Qolganini Rahbar bekor qiladi'); await q('select pg_advisory_xact_lock(hashtext($1))', [`void:${p.account_id}`]); if (p.voided || (await q("select 1 from payments where refund_of=$1 and kind='storno'", [id]))[0]) throw conflict('Bu yozuv allaqachon bekor qilingan', 'VOIDED');
+  // O'tkazma ikki yozuvdan iborat, ikkalasi birga qaytadi
+  const all = [p, ...(['transfer', 'exchange'].includes(p.kind) ? await q("select * from payments where kind=$2 and direction<>$3 and id<>$1 and created_at=(select created_at from payments where id=$1)", [id, p.kind, p.direction]) : [])];
+  for (const x of all) {
+    for (const a of await q('select invoice_id,sum(amount) amount,sum(amount_uzs) uzs,sum(fx_diff) fx from payment_allocations where payment_id=$1 group by 1 having sum(amount)<>0', [x.id])) {
+      const inv = await one(q, 'select * from invoices where id=$1 for update', [a.invoice_id]); if (inv.status === 'written_off') throw conflict(`${inv.no}: qolgan qarzidan kechilgan, to‘lovini bekor qilib bo‘lmaydi`, 'WRITTEN_OFF');
+      await q('insert into payment_allocations(payment_id,invoice_id,amount,amount_uzs,fx_diff,note) values ($1,$2,$3,$4,$5,$6)', [x.id, inv.id, D(a.amount).neg().toString(), D(a.uzs).neg().toString(), D(a.fx).neg().toString(), 'Bekor qilindi']);
+      await q("update invoices set paid=paid-$2,status=case when paid-$2>=amount then 'paid' else 'open' end where id=$1", [inv.id, a.amount]); if (inv.order_id) await q("update orders o set status='delivered' where id=$1 and status='closed' and exists(select 1 from invoices i where i.order_id=o.id and i.status='open')", [inv.order_id]);
+    }
+    if (x.direction === 'in' && x.account_id) await mustHave(q, x.account_id, x.amount); const [s] = x.shift_id ? await q('select id from shifts where id=$1 and closed_at is null', [x.shift_id]) : [];
+    await addPayment(q, { direction: x.direction === 'in' ? 'out' : 'in', company: x.company_id, supplier: x.supplier_id, order: x.order_id, shift: s?.id, account: x.account_id, kind: 'storno', method: x.method, currency: x.currency, amount: x.amount, rate: x.rate, note: reason, user: me.id, refundOf: x.id });
+  }
+  if (p.kind === 'expense') await q("update expenses set status='cancelled' where payment_id=$1", [id]); await audit(q, me.id, 'payment.void', 'payment', id, { no: p.no, amount: p.amount, kind: p.kind }, { reason }); return { ok: true };
 }

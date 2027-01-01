@@ -8,7 +8,7 @@ import { num } from '@amil/shared';
 export async function statement(q: Q, company: string, from: string, to: string) {
   const c = await one(q, 'select name,inn,address from companies where id=$1', [company]);
   const src = `select created_at at,no,'Hisob' what,(case when currency='USD' then amount*rate else amount end)::numeric(18,2) debit,0::numeric credit from invoices where company_id=$1 and kind='receivable'
-    union all select created_at,no,case kind when 'return' then 'Qaytarish' when 'refund' then 'Pul qaytarildi' when 'change' then 'Qaytim' else 'To‘lov' end,case when direction='out' then amount_uzs else 0 end,case when direction='in' then amount_uzs else 0 end from payments where company_id=$1
+    union all select created_at,no,case kind when 'return' then 'Qaytarish' when 'refund' then 'Pul qaytarildi' when 'change' then 'Qaytim' when 'storno' then 'To‘lov bekor qilindi' else 'To‘lov' end,case when direction='out' then amount_uzs else 0 end,case when direction='in' then amount_uzs else 0 end from payments where company_id=$1
     union all select a.created_at,'—',case when a.payment_id is null then coalesce(a.note,'Hisobdan chiqarildi') else 'Kurs farqi' end,case when a.payment_id is null then 0 else a.fx_diff end,case when a.payment_id is null then a.amount_uzs else 0 end from payment_allocations a join invoices i on i.id=a.invoice_id where i.company_id=$1 and i.kind='receivable' and (a.payment_id is null or a.fx_diff<>0)`;
   const [o] = await q(`select coalesce(sum(debit-credit),0) v from (${src}) x where (at at time zone 'Asia/Tashkent')::date<$2`, [company, from]);
   const rows = await q(`select * from (${src}) x where (at at time zone 'Asia/Tashkent')::date between $2 and $3 order by at`, [company, from, to]); let bal = D(o!.v);

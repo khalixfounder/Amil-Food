@@ -1,6 +1,7 @@
 'use client';
 import { useState, type ReactNode } from 'react';
 import { useSite } from '../ctx';
+import { Icon } from '../icons';
 import { tgName } from '@/lib/i18n';
 import { Fiscal, FiscalPrint } from './tax-parts';
 import { day, num, usePanel, type Row } from './kit';
@@ -26,4 +27,11 @@ export function Paper({ r, fiscal }: { r: Row; fiscal: Row[] }) {
 export function Bill({ r }: { r: Row }) {
   const fs = ((r.fiscal ?? []) as Row[]).filter((x) => x.status !== 'cancelled'); const [fr, setFr] = useState<Row>({});
   return <><div className="rc-w"><Paper r={r} fiscal={fs.map((x) => fr[x.id] ?? x)} /></div>{fs.map((x) => <Fiscal key={x.id} f={x} changed={(v) => setFr((o) => ({ ...o, [v.id]: v }))} />)}</>;
+}
+/** Chek matni mijozning Telegramida tayyor turadi, yuborishni odam o'zi bosadi. Telefoni ma'lum bo'lsa o'sha chat ochiladi, bo'lmasa kimga yuborish tanlanadi. */
+export function ToTelegram({ r }: { r: Row }) {
+  const { t, n } = usePanel(); const w = useWords(); const { config } = useSite(); const som = t('so‘m', 'сум'); const paid = r.payments.filter((p: Row) => p.direction === 'in' && p.kind !== 'return');
+  const text = ['AMIL FOOD', `${t('Chek', 'Чек')} ${r.no}, ${day(r.created_at, true)}`, '', ...r.items.map((x: Row, i: number) => `${i + 1}. ${n(x.name)}: ${num(x.unit_qty)} ${w.unit(x.unit)}${x.unit === 'kg' ? '' : ` (${num(x.qty)} ${t('kg', 'кг')})`} × ${num(x.price)} = ${num(x.total)} ${som}`), '', `${t('JAMI', 'ИТОГО')}: ${num(r.total)} ${som}`, ...paid.map((p: Row) => `${w.pay(p.method)}: ${num(p.amount)} ${p.currency === 'USD' ? '$' : som}`), ...(r.payment_method === 'credit' ? [`${t('Nasiya, to‘lov sanasi', 'В долг, срок оплаты')}: ${day(r.due_date)}`] : []), '', t('Xaridingiz uchun rahmat!', 'Спасибо за покупку!'), config.phone].join('\n').slice(0, 4000);
+  const phone = String(r.contact_phone ?? r.company_phone ?? '').replace(/\D/g, ''); const q = encodeURIComponent(text);
+  return <a className="btn ghost" target="_blank" rel="noopener" href={phone ? `https://t.me/+${phone}?text=${q}` : `https://t.me/share/url?url=${encodeURIComponent(config.telegram)}&text=${q}`}><Icon n="send" size={18} />Telegram</a>;
 }

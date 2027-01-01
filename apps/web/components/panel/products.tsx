@@ -9,6 +9,7 @@ import { LEVEL, PROBLEMS, SOURCES } from '@/lib/i18n';
 import type { Product } from '@/lib/types';
 import { Box, Empty, F, Money, Pic, Search, Seg, Sheet, Switch, Tag, Top, num, useAct, useAsk, useErr, useFind, usePanel, useWatch, type Row } from './kit';
 import { a0, Amount, Intake, sent, useUnit, Where, useHome } from './stock-in';
+import { Scan } from './scan';
 import { Mxik, mx0, type Mx } from './tax-parts';
 
 type I = { uz: string; ru: string; en: string };
@@ -98,7 +99,7 @@ function Edit({ id }: { id: string | null }) {
 }
 
 function Units({ id, rows, reload }: { id: string; rows: Row[]; reload: () => void }) {
-  const { t, lang } = usePanel(); const [busy, run] = useAct(); const [u, setU] = useState('pallet'); const [f, setF] = useState(''); const [b, setB] = useState('');
+  const { t, lang } = usePanel(); const [busy, run] = useAct(); const [u, setU] = useState('pallet'); const [f, setF] = useState(''); const [b, setB] = useState(''); const [scan, setScan] = useState(false);
   return <details className="bx ex"><summary>{t('O‘lchov birliklari va shtrix-kod', 'Единицы и штрихкоды')}<Icon n="down" /></summary><div><div>{rows.filter((x) => x.active).map((x) => <div className="ln" key={x.id}><b>1 {UNIT_LABEL[x.unit]?.[lang] ?? x.unit}</b><span>{num(x.factor, 3)} {t('kg', 'кг')}{x.barcode && <small>{x.barcode}</small>}</span></div>)}</div>
-    <div className="row it"><F l={t('Birlik', 'Единица')}><select value={u} onChange={(e) => setU(e.target.value)}>{Object.entries(UNIT_LABEL).filter(([k]) => !['kg', 'g', 't'].includes(k)).map(([k, q]) => <option key={k} value={k}>{q[lang]}</option>)}</select></F><F l={t('Necha kg', 'Сколько кг')}><input inputMode="decimal" value={f} onChange={(e) => setF(e.target.value)} /></F><F l={t('Shtrix-kod', 'Штрихкод')}><input value={b} onChange={(e) => setB(e.target.value)} /></F><button type="button" className="btn ghost" disabled={busy || !f} onClick={() => void run(async () => { await call(`admin/products/${id}/units`, { unit: u, factor: f, barcode: b || null }); setF(''); setB(''); reload(); }, t('Birlik saqlandi', 'Единица сохранена'))}>{t('Qo‘shish', 'Добавить')}</button></div></div></details>;
+    <div className="row it"><F l={t('Birlik', 'Единица')}><select value={u} onChange={(e) => setU(e.target.value)}>{Object.entries(UNIT_LABEL).filter(([k]) => !['kg', 'g', 't'].includes(k)).map(([k, q]) => <option key={k} value={k}>{q[lang]}</option>)}</select></F><F l={t('Necha kg', 'Сколько кг')}><input inputMode="decimal" value={f} onChange={(e) => setF(e.target.value)} /></F><F l={t('Shtrix-kod', 'Штрихкод')}><span className="row"><input value={b} inputMode="numeric" onChange={(e) => setB(e.target.value)} /><button type="button" className="ib line" aria-label={t('Kamera bilan o‘qish', 'Считать камерой')} onClick={() => setScan(true)}><Icon n="scan" /></button></span></F><button type="button" className="btn ghost" disabled={busy || !f} onClick={() => void run(async () => { await call(`admin/products/${id}/units`, { unit: u, factor: f, barcode: b || null }); setF(''); setB(''); reload(); }, t('Birlik saqlandi', 'Единица сохранена'))}>{t('Qo‘shish', 'Добавить')}</button></div>{scan && <Scan t={t('Shtrix-kodni o‘qish', 'Считывание штрихкода')} close={() => setScan(false)} got={(c) => { setB(c); setScan(false); }} />}</div></details>;
 }

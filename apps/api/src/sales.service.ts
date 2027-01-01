@@ -30,9 +30,9 @@ export type OrderIn = { channel: 'site' | 'bot' | 'pos' | 'manager'; company: st
 
 /** Mijoz telefoni bo'yicha topiladi. Yangi raqam bo'lsa “Mijozlar”ga qo'shiladi, mavjud mijoz ma'lumoti ustidan yozilmaydi. */
 export async function customerFor(q: Q, i: { name: string; phone: string; company?: string | null; address?: string | null; lang?: string; source: 'site' | 'bot' }): Promise<{ company: string; contact: string }> {
-  await q('select pg_advisory_xact_lock(hashtextextended($1,1))', [i.phone]); const [k] = await q('select id,company_id from contacts where phone=$1', [i.phone]); if (k?.company_id) return { company: k.company_id, contact: k.id };
+  await q('select pg_advisory_xact_lock(hashtextextended($1,1))', [i.phone]); const [k] = await q('select id,company_id from contacts where phone=$1 and active', [i.phone]); if (k?.company_id) return { company: k.company_id, contact: k.id };
   const [c] = await q("insert into companies(name,address,status,source) values ($1,$2,'approved',$3) returning id", [i.company || i.name, i.address ?? null, i.source]);
-  const [n] = await q('insert into contacts(company_id,name,phone,lang) values ($1,$2,$3,$4) on conflict (phone) do update set company_id=$1,name=$2,lang=$4,active=true returning id', [c!.id, i.name, i.phone, i.lang ?? 'uz']); await emit(q, 'customer'); return { company: c!.id, contact: n!.id };
+  const [n] = await q('insert into contacts(company_id,name,phone,lang) values ($1,$2,$3,$4) on conflict (phone) where active do update set company_id=$1,name=$2,lang=$4 returning id', [c!.id, i.name, i.phone, i.lang ?? 'uz']); await emit(q, 'customer'); return { company: c!.id, contact: n!.id };
 }
 export async function createOrder(q: Q, i: OrderIn): Promise<Row> {
   if (!i.lines.length) throw bad('Savat bo‘sh');
@@ -162,7 +162,7 @@ export async function posSale(q: Q, staff: Staff, i: PosIn): Promise<Row> {
   const shift = await money.openShift(q, staff.id); const credit = sumBy(i.payments.filter((p) => p.method === 'credit'), (p) => p.amount);
   if (i.offline && (credit.gt(0) || i.payments.some((p) => p.method === 'advance'))) throw bad('Oflaynda nasiya yopiq');
   if (credit.gt(0) && !i.company) throw bad('Nasiya uchun mijozni tanlang'); if (credit.gt(0) && !i.due) throw bad('Nasiyaga to‘lov sanasini kiriting', 'DUE_REQUIRED');
-  if (i.company) { const [c] = await q('select blacklist from companies where id=$1', [i.company]); if (!c) throw notFound('Mijoz topilmadi'); if (c.blacklist === 'block') throw conflict('Mijoz qora ro‘yxatda, sotuv yopilgan', 'BLACKLIST'); }
+  if (i.company) { const [c] = await q('select blacklist from companies where id=$1 and deleted_at is null', [i.company]); if (!c) throw notFound('Mijoz topilmadi'); if (c.blacklist === 'block') throw conflict('Mijoz qora ro‘yxatda, sotuv yopilgan', 'BLACKLIST'); }
   const o = await createOrder(q, { channel: 'pos', company: i.company, contact: null, warehouse: shift.warehouse_id, lines: i.lines, method: credit.gt(0) ? 'credit' : i.payments[0]?.method ?? 'cash', due: credit.gt(0) ? i.due : null, staff, shift: shift.id, key: i.key, approval: i.approval, offlineShift: i.offline ? shift.id : null });
   if (credit.gt(0)) {
     const lim = D(staff.max_credit); const c = await money.creditCheck(q, i.company!, m2(credit)); const why = !c.ok ? c.reason! : staff.rank < 90 && credit.gt(lim) ? 'Nasiya summasi sizning chegarangizdan oshdi' : '';
@@ -192,7 +192,7 @@ async function shipPos(q: Q, o: Row, user: string, pays: Row[], adv: string) {
   return inv;
 }
 export async function orderFull(q: Q, id: string, costs = false): Promise<Row> {
-  const o = await one(q, `select o.*,c.name company,c.inn,ct.name contact,ct.phone contact_phone,u.name manager,w.name warehouse from orders o left join companies c on c.id=o.company_id left join contacts ct on ct.id=o.contact_id left join users u on u.id=o.manager_id join warehouses w on w.id=o.warehouse_id where o.id=$1`, [id], 'Buyurtma topilmadi');
+  const o = await one(q, `select o.*,c.name company,c.inn,ct.name contact,ct.phone contact_phone,(select k.phone from contacts k where k.company_id=o.company_id and k.active order by k.created_at limit 1) company_phone,u.name manager,w.name warehouse from orders o left join companies c on c.id=o.company_id left join contacts ct on ct.id=o.contact_id left join users u on u.id=o.manager_id join warehouses w on w.id=o.warehouse_id where o.id=$1`, [id], 'Buyurtma topilmadi');
   const items = await q('select i.*,p.name,p.sku,p.slug,p.bag_kg,p.photo,p.e_code from order_items i join products p on p.id=i.product_id where order_id=$1 order by p.sort', [id]);
   const lots = await q('select l.order_item_id,l.batch_id,l.qty,l.returned_qty,b.code,b.expires_at,b.coa_url' + (costs ? ',l.unit_cost' : '') + ' from sale_lots l join batches b on b.id=l.batch_id join order_items i on i.id=l.order_item_id where i.order_id=$1 order by b.expires_at', [id]);
   const invoices = await q('select id,no,currency,amount,paid,due_date,status,created_at from invoices where order_id=$1 order by created_at', [id]); const payments = await q('select no,direction,kind,method,currency,amount,amount_uzs,created_at from payments where order_id=$1 order by created_at', [id]);

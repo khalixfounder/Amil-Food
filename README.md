@@ -41,6 +41,10 @@ Grafik va tahlil, Hisobotlar, Xaridlar, Yetkazish, Soliq va 1C, Maxsus narxlar, 
 - “Savdo qilish”da hamma mahsulot suratli katakchalarda chiqadi, ustida qoldig‘i. Smena birinchi mahsulot bosilganda so‘raladi. Chek 80 mm printerga mos, pastida shtrix-kodi bor.
 - “Cheklar” alohida bo‘lim: davr jami, to‘lov turlari, qidiruv, chop etish, qaytarish va bekor qilish.
 - Yangi yuk kelsa, Ombordagi “Tovar keldi” yoki mahsulot yonidagi “+” bosiladi. Kilogramm, tonna, qop, bochka va litrda yozsa bo‘ladi, qoldiq kiloda yuradi. Bochka va litrning og‘irligi bir marta yoziladi, keyin o‘zi chiqadi.
+- Shtrix-kod telefon kamerasi bilan o‘qiladi. Jonli kamera faqat `https` manzilda ochiladi, boshqa joyda kod suratga olinadi.
+- Chek mijozga Telegram orqali yuboriladi: matn tayyor turadi, yuborishni xodim o‘zi bosadi. Bot kerak emas.
+- Xato yozilgan xarajat, to‘lov, kirim yoki o‘tkazma “Pul va xarajat”da bekor qilinadi. Yozuv o‘chmaydi: teskari yozuv tushadi, qarz qayta ochiladi. Xodim faqat bugungi o‘z yozuvini, Rahbar istalganini bekor qiladi.
+- Super Admin mijozni o‘chiradi va takror yozilganlarini birlashtiradi.
 - Smenani yopish, kirim, pul yozuvi, tasdiq kabi muhim amallardan oldin dastur qayta so‘raydi.
 - Inventarizatsiyada har mahsulotga bitta son yoziladi. Yozilmagani o‘zgarmaydi, sanagandan keyingi savdo farqqa qo‘shilmaydi. Super Adminniki darrov, boshqa xodimniki Rahbar tasdig‘idan keyin kuchga kiradi.
 - Mahsulot va xodimni faqat Super Admin butunlay o‘chiradi. Eski chek va hisobotlarda nomi qoladi. Smenasi ochiq yoki zimmasida naqd puli bor xodim o‘chmaydi.
@@ -71,6 +75,8 @@ scripts          Lokal baza va ishga tushirish
 | `SECRET_KEY` | Didox, kassa va 1C kalitlarini bazada shifrlash uchun uzun tasodifiy matn. Almashtirilsa, kalitlar qayta kiritiladi |
 | `ESKIZ_TOKEN`, `ESKIZ_FROM` | SMS yuborish (Eskiz). Bularsiz xodim kabinetga kira olmaydi |
 | `TELEGRAM_BOT_TOKEN` | Telegram orqali xabar yuborish |
+| `PG_BIN` | `pg_dump` turgan papka, o‘zi topilmasa |
+| `BACKUP_DIR` | Zaxira nusxalar papkasi, odatda `.data/zaxira` |
 | `PDF_FONT` | Kirill harfli TTF shrift yo‘li, serverda Arial yoki DejaVu bo‘lmasa |
 
 Ishga tushirish: `npm run build`, keyin `npm start -w @amil/api` va `npm start -w @amil/web`. Baza jadvallari API yonganda o‘zi yangilanadi.
@@ -84,6 +90,18 @@ Bo‘lim “Sozlamalar → Funksiyalar”da yoqiladi, ulanishlar “Soliq va 1C 
 - **1C** bilan CommerceML almashinuvi: 1C’dagi “Обмен с сайтом” sozlamasiga `<sayt>/api/1c_exchange` manzili va kabinetda berilgan login-parol yoziladi.
 
 Uchala ulanish soxta serverlar bilan sinalgan. Haqiqiy kalitlar bilan hali sinalmagan.
+
+## Zaxira nusxa va tiklash
+
+Baza har kuni bir marta o‘zi nusxalanadi (`pg_dump`), oxirgi 14 tasi `.data/zaxira` papkasida turadi. Super Admin “Sozlamalar → Zaxira nusxa”da holatini ko‘radi, hozir nusxa oladi va yuklab oladi. Nusxa ichida hamma ma’lumot bor, begonaga berilmaydi.
+
+Tiklash uchun dasturni to‘xtatib (`Ctrl+C`), quyidagini bajaring. Hozirgi holat avval alohida saqlanadi, xato chiqsa baza o‘zgarmaydi.
+
+```bash
+npm run restore -- .data/zaxira/amil-2027-01-01-0900.dump
+```
+
+`SECRET_KEY` yoki `.data/secret.key` nusxaga kirmaydi, uni alohida saqlang: usiz Didox, kassa va 1C kalitlari qayta kiritiladi.
 
 ## Keyinchalik Telegram bot
 
@@ -107,4 +125,4 @@ Payme, Click va Uzum to‘lovi, marketpleyslar bilan ulanish va Telegram bot. To
 
 ## Litsenziyalar
 
-Shrift: Onest (SIL Open Font License). Ikonkalar: Lucide (ISC).
+Shrift: Onest (SIL Open Font License). Ikonkalar: Lucide (ISC). Shtrix-kod o‘qigich: barcode-detector va zxing-wasm (MIT).

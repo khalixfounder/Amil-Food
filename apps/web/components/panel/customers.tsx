@@ -3,7 +3,8 @@ import { useState } from 'react';
 import { Phone } from '../phone';
 import { Icon } from '../icons';
 import { call, useLoad } from '@/lib/client';
-import { Ava, Box, Empty, F, Money, Search, Seg, Sheet, Strip, Table, Tag, Top, day, iso, num, useAct, useAsk, useErr, useFind, usePanel, useWatch, type Row } from './kit';
+import { isBoss, Ava, Box, Empty, F, Money, Search, Seg, Sheet, Strip, Table, Tag, Top, day, iso, num, useAct, useAsk, useErr, useFind, usePanel, useWatch, type Row } from './kit';
+import { Merge, RemoveCustomer, Twins } from './twins';
 import { BuyerTab } from './tax-parts';
 import { State, useWords } from './orders';
 
@@ -12,10 +13,11 @@ const From = ({ s }: { s: string }) => { const { t } = usePanel(); return s === 
 const ago = (v: string | null, n: number) => !!v && Date.now() - Date.parse(v) < n * 864e5;
 
 export function Customers() {
-  const { t, path, go, can, sum, on } = usePanel(); const [g, setG] = useState<'all' | 'web' | 'own' | 'warn'>('all'); const d = useLoad<Row[]>('customers'); useWatch('order customer', d.reload); const f = useFind(); const [add, setAdd] = useState(false);
+  const { t, path, go, can, sum, on, me } = usePanel(); const [g, setG] = useState<'all' | 'web' | 'own' | 'warn'>('all'); const d = useLoad<Row[]>('customers'); useWatch('order customer', d.reload); const f = useFind(); const [add, setAdd] = useState(false);
   const all = d.data ?? []; const web = all.filter((x) => x.source !== 'manager'), own = all.filter((x) => x.source === 'manager'), warn = all.filter((x) => x.blacklist !== 'none'); const list = { all, web, own, warn }[g];
   return <><Top t={t('Mijozlar', 'Клиенты')} d={t('Saytdan buyurtma bergan mijoz shu yerga o‘zi qo‘shiladi.', 'Клиент с сайта добавляется сюда сам после заказа.')} x="mijozlar">{can('customers.write') && <button className="btn leaf" onClick={() => setAdd(true)}><Icon n="plus" size={18} />{t('Yangi mijoz', 'Новый клиент')}</button>}</Top>
     {on('stats') && d.data && all.length > 0 && <Strip o={[{ l: t('Jami mijoz', 'Всего клиентов'), n: all.length }, { l: t('30 kunda qo‘shildi', 'Новых за 30 дней'), n: all.filter((x) => ago(x.created_at, 30)).length }, { l: t('30 kunda buyurtma berdi', 'Заказали за 30 дней'), n: all.filter((x) => ago(x.last_order, 30)).length }, { l: t('Jami xaridi', 'Всего купили'), n: Math.round(all.reduce((a, x) => a + Number(x.bought), 0)), f: (v) => sum(v) }]} />}
+    {isBoss(me) && <Twins done={d.reload} />}
     <div className="bar"><Seg v={g} set={setG} label={t('Ro‘yxat', 'Список')} o={[['all', t('Barchasi', 'Все'), all.length], ['web', t('Saytdan', 'С сайта'), web.length], ['own', t('Qo‘lda', 'Вручную'), own.length], ...(warn.length ? [['warn', t('Ehtiyot bo‘ling', 'Внимание'), warn.length] as ['warn', string, number]] : [])]} /><Search v={f.v} set={f.set} ph={t('Nomi, telefon yoki STIR', 'Название, телефон или ИНН')} /></div>
     <Table l={d} rows={d.data && list.filter((x) => f.ok(x.name, x.contact, x.inn, x.phone, x.phone?.replace(/\D/g, '')))} on={(x) => go(`mijozlar/${x.id}`)} empty={<Empty n="users" t={f.v ? t('Bunday mijoz topilmadi', 'Клиент не найден') : t('Bu yerda hali mijoz yo‘q', 'Здесь пока нет клиентов')} />} cols={[
       { h: t('Mijoz', 'Клиент'), main: true, v: (x) => <span className="cell"><Ava n={x.name} /><span><b>{x.name}</b>{x.phone && x.phone !== x.name && <small className="mob">{x.phone}</small>}<small className={x.phone && x.phone !== x.name ? 'dsk' : undefined}>{x.name === x.phone ? t('Kompaniya nomi yozilmagan', 'Название не указано') : x.contact || (x.inn ? `${t('STIR', 'ИНН')} ${x.inn}` : '')}</small></span></span> },
@@ -34,7 +36,7 @@ function Add({ close, done }: { close: () => void; done: (id: string) => void })
 }
 
 function Customer({ id, close, changed }: { id: string; close: () => void; changed: () => void }) {
-  const { t, sum, can, go, me } = usePanel(); const w = useWords(); const err = useErr(); const d = useLoad<Row>(`customers/${id}`, [id]); useWatch('order money', d.reload); const [g, setG] = useState<'orders' | 'info' | 'req' | 'price'>('orders'); const c = d.data; const ok = () => { d.reload(); changed(); };
+  const { t, sum, can, go, me } = usePanel(); const w = useWords(); const err = useErr(); const d = useLoad<Row>(`customers/${id}`, [id]); useWatch('order money', d.reload); const [g, setG] = useState<'orders' | 'info' | 'req' | 'price'>('orders'); const [m, setM] = useState<'' | 'merge' | 'del'>(''); const c = d.data; const ok = () => { d.reload(); changed(); };
   if (!c) return <Sheet t={t('Mijoz', 'Клиент')} close={close}>{d.error ? <Empty n="lock" t={err(d.error)} /> : <div className="p-sk" />}</Sheet>; const k = c.contacts[0]; const owe = Number(c.debt.debt);
   return <Sheet wide ava t={c.name} sub={<>{k?.name && k.name !== c.name && <>{k.name}, </>}{k && <a className="plain" href={`tel:${k.phone}`}>{k.phone}</a>}</>} close={close}>
     <Strip o={[{ l: t('Buyurtmalar', 'Заказы'), n: c.orders_n }, { l: t('Jami xaridi', 'Всего купил'), n: Math.round(Number(c.bought)), f: (v) => sum(v) }, { l: t('Oxirgi buyurtma', 'Последний заказ'), v: day(c.last_order) || t('Yo‘q', 'Нет') }]} />
@@ -42,7 +44,7 @@ function Customer({ id, close, changed }: { id: string; close: () => void; chang
     <div className="acts">{can('orders.write') && c.blacklist !== 'block' && <button className="btn leaf" onClick={() => go(`buyurtmalar/yangi/${id}`)}><Icon n="plus" size={18} />{t('Buyurtma ochish', 'Создать заказ')}</button>}{can('debts.read') && me.modules.includes('debts') && <button className="btn ghost" onClick={() => go(`qarzlar/${id}`)}><Icon n="receipt" size={18} />{owe > 0 ? <>{t('Qarzi', 'Долг')}: {sum(owe)}</> : t('Qarz kartasi', 'Карточка долга')}</button>}</div>
     <Seg v={g} set={setG} label={t('Bo‘lim', 'Раздел')} o={[['orders', t('Buyurtmalari', 'Заказы')], ...(can('customers.write') ? [['info', t('Ma’lumoti', 'Данные')] as ['info', string]] : []), ...(can('customers.write') && me.modules.includes('tax') ? [['req', t('Rekvizitlari', 'Реквизиты')] as ['req', string]] : []), ...(can('prices.write') && (me.modules.includes('prices') || c.prices.length) ? [['price', t('Shaxsiy narxi', 'Личные цены'), c.prices.length || undefined] as ['price', string, number?]] : [])]} />
     {g === 'orders' && (c.orders.length ? <div className="lst">{c.orders.map((o: Row) => { const b = <><div><b>{o.no}</b><small>{day(o.created_at, true)}, {w.ch(o.channel)}</small></div><span className="acts"><b className="nw">{sum(o.total)}</b><State s={o.status} /></span></>; return can('orders.read') ? <button className="ln" key={o.id} onClick={() => go(`buyurtmalar/${o.id}`)}>{b}</button> : <div className="ln" key={o.id}>{b}</div>; })}</div> : <Empty n="bag" t={t('Hali buyurtma bermagan', 'Заказов ещё не было')} />)}
-    {g === 'info' && <Info c={c} done={ok} />}{g === 'req' && <BuyerTab c={c} done={ok} />}{g === 'price' && <OwnPrice c={c} done={ok} />}</Sheet>;
+    {g === 'info' && <><Info c={c} done={ok} />{isBoss(me) && <div className="acts"><button className="btn ghost" onClick={() => setM('merge')}><Icon n="users" size={18} />{t('Takrori bilan birlashtirish', 'Объединить с повтором')}</button><button className="btn danger" onClick={() => setM('del')}><Icon n="trash" size={18} />{t('Mijozni o‘chirish', 'Удалить клиента')}</button></div>}</>}{m === 'merge' && <Merge a={c} close={() => setM('')} done={(k) => { setM(''); changed(); if (k === id) d.reload(); else go(`mijozlar/${k}`); }} />}{m === 'del' && <RemoveCustomer c={c} close={() => setM('')} done={() => { changed(); close(); }} />}{g === 'req' && <BuyerTab c={c} done={ok} />}{g === 'price' && <OwnPrice c={c} done={ok} />}</Sheet>;
 }
 
 function Info({ c, done }: { c: Row; done: () => void }) {
