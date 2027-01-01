@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { acc, balanced, base, call, demo, dir, kas, mgr, ok, P, q, staff } from './setup.ts';
+import { acc, balanced, base, call, demo, dir, kas, mgr, ok, q, staff } from './setup.ts';
 
 await demo();
 

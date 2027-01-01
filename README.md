@@ -33,9 +33,11 @@ Testlar haqiqiy PostgreSQL ustida, alohida `amil_test_*` bazalarida yuradi va is
 
 **Kabinet** “Oddiy” ko‘rinishda ochiladi: Bosh oyna, Mahsulotlar, Buyurtmalar, Kassa, So‘rovlar, Mijozlar, Qarzlar, Ombor, Pul va xarajat, Xodimlar, Sozlamalar. Har xodim faqat o‘z lavozimiga ochilgan bo‘limlarni ko‘radi. “Tasdiqlar” faqat ruxsat kutayotgan so‘rov bo‘lsa chiqadi.
 
-Hisobotlar, Xaridlar, Yetkazish, Soliq va 1C, Omborlararo ko‘chirish, Partiya va muddat boshida yashirin turadi. Super Admin ularni “Sozlamalar → Funksiyalar”da bittalab yoki “To‘liq” tugmasi bilan yoqadi. O‘chirilgan funksiyaning ma’lumoti o‘chmaydi.
+Grafik va tahlil, Hisobotlar, Xaridlar, Yetkazish, Soliq va 1C, Maxsus narxlar, Dollar bilan ishlash, Partiya va muddat, Omborlararo ko‘chirish boshida yashirin turadi. Super Admin ularni “Sozlamalar → Funksiyalar”da bittalab yoki “To‘liq” tugmasi bilan yoqadi. O‘chirilgan funksiyaning ma’lumoti o‘chmaydi.
 
 - Yangi mahsulot “Saytga chiqarish” yoqilsa darrov saytda ko‘rinadi, o‘chirilsa faqat kabinetda turadi.
+- Asosiy ish quroli telefon. Bosh oynada to‘rtta tez tugma bor: Yangi buyurtma, Tovar keldi, To‘lov olish, Xarajat yozish. Telefonda ro‘yxatlar ixcham, kompyuterda batafsil chiqadi.
+- Yangi mahsulot uchun nom, toifa, qadoq va narx yetarli. Qolgani “Qo‘shimcha ma’lumot” ichida, keyin ham to‘ldirsa bo‘ladi.
 - Yangi yuk kelsa, Ombordagi “Tovar keldi” yoki mahsulot yonidagi “+” bosilib, kilosi yoziladi. Qoldiq darrov ko‘payadi.
 - Inventarizatsiyada har mahsulotga bitta son yoziladi. Yozilmagani o‘zgarmaydi, sanagandan keyingi savdo farqqa qo‘shilmaydi. Super Adminniki darrov, boshqa xodimniki Rahbar tasdig‘idan keyin kuchga kiradi.
 - Mahsulotni faqat Super Admin butunlay o‘chiradi. Eski chek va hisobotlarda nomi qoladi.

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
-import { balanced, call, far, near, open, demo, DEMO_PASSWORD, dir, kas, mgr, ok, P, q, sale, site, staff, stockIn, store } from './setup.ts';
+import { balanced, call, near, open, demo, DEMO_PASSWORD, dir, kas, mgr, ok, P, q, sale, site, staff, stockIn, store } from './setup.ts';
 
 await demo();
 
@@ -83,7 +83,11 @@ test('Inventarizatsiya: bitta son yoziladi, oradagi savdo farqqa kirmaydi, xodim
   const k = P['kartoshka-kraxmali']!; const have = await at(k); const free = await open('kartoshka-kraxmali'); if (have > free) { const bad = await quick([{ productId: k, counted: have - free - 1 }]); assert.ok(bad.s < 500, JSON.stringify(bad.b)); }
 });
 test('Oddiy va to‘liq ko‘rinish: bitta tugma, qulflanganlarga tegmaydi', async () => {
-  const sup = await staff(1); const mods = async () => Object.fromEntries(ok(await call('GET', '/admin/settings', undefined, sup)).modules.map((m: any) => [m.key, m.enabled])); assert.equal((await call('POST', '/admin/view', { simple: true }, dir)).s, 403); await q("update modules set enabled=false where key='crm'"); ok(await call('POST', '/admin/view', { simple: true }, sup)); let m = await mods(); for (const k of ['purchases', 'trips', 'reports', 'tax', 'transfers', 'batches']) assert.equal(m[k], false, k); for (const k of ['pos', 'crm', 'debts', 'finance', 'catalog', 'stock', 'orders']) assert.equal(m[k], true, k);
+  const sup = await staff(1); const mods = async () => Object.fromEntries(ok(await call('GET', '/admin/settings', undefined, sup)).modules.map((m: any) => [m.key, m.enabled])); assert.equal((await call('POST', '/admin/view', { simple: true }, dir)).s, 403); await q("update modules set enabled=false where key='crm'"); ok(await call('POST', '/admin/view', { simple: true }, sup)); let m = await mods(); for (const k of ['purchases', 'trips', 'reports', 'tax', 'transfers', 'batches', 'stats', 'prices', 'usd']) assert.equal(m[k], false, k); for (const k of ['pos', 'crm', 'debts', 'finance', 'catalog', 'stock', 'orders']) assert.equal(m[k], true, k);
   ok(await call('POST', '/admin/modules/trips', { enabled: true }, sup)); assert.equal((await mods()).trips, true); ok(await call('POST', '/admin/view', { simple: false }, sup)); assert.ok(Object.values(await mods()).every(Boolean));
+});
+test('Mahsulot tavsifsiz ham saytga chiqadi, narxsiz chiqmaydi', async () => {
+  const body = { name: { uz: 'Tavsifsiz mahsulot' }, sku: 'TEZ-1', slug: 'tavsifsiz-mahsulot', categoryId: (await q('select id from categories limit 1'))[0]!.id, summary: {}, description: {}, dosage: {}, storage: {}, swelling: 'hot', acid: 0, heat: 0, frost: 0, shelfMonths: 24, bagKg: '25', minOrder: '25', channels: ['site', 'pos'], oosMode: 'preorder', popular: false, offlineQuota: '0', vatRate: '12' }; const p = ok(await call('POST', '/admin/products', body, dir)); const pub = () => call('POST', `/admin/products/${p.id}/status`, { status: 'published' }, dir);
+  assert.equal((await pub()).s, 400); ok(await call('POST', `/admin/products/${p.id}/price`, { price: '12000', currency: 'UZS', tiers: [] }, dir)); ok(await pub()); const list = ok(await call('GET', '/catalog/products')); assert.ok(list.some((x: any) => x.slug === 'tavsifsiz-mahsulot'));
 });
 test('Yakuniy tekshiruv: yig‘ma qoldiq, partiyalar va jurnal bir-biriga teng', balanced);

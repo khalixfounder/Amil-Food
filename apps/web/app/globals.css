@@ -156,3 +156,5 @@ input[type=checkbox] { appearance: none; flex: none; width: 20px; height: 20px; 
 @supports (interpolate-size: allow-keywords) { :root { interpolate-size: allow-keywords; } .faq details::details-content { height: 0; overflow: clip; transition: height .35s var(--ease), content-visibility .35s allow-discrete; } .faq details[open]::details-content { height: auto; } }
 ::view-transition-group(.move) { animation-duration: .45s; } @media print { [data-r=off] { opacity: 1; } }
 @media (max-width: 480px) { h1 { font-size: clamp(28px, 8.4vw, 36px); overflow-wrap: break-word; } }
+/* iPhone 16px dan kichik maydonda ekranni kattalashtirib yuboradi */
+@media (max-width: 700px) { input, select, textarea { font-size: 16px; } }
