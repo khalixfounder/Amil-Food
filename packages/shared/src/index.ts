@@ -29,7 +29,7 @@ export const FIXED_UNITS: Record<string, number> = { kg: 1, g: 0.001, t: 1000 };
 export const UNIT_LABEL: Record<string, I18n> = {
   kg: { uz: 'kg', ru: 'кг', en: 'kg' }, g: { uz: 'g', ru: 'г', en: 'g' }, t: { uz: 't', ru: 'т', en: 't' }, bag: { uz: 'qop', ru: 'мешок', en: 'bag' },
   pallet: { uz: 'palet', ru: 'паллета', en: 'pallet' }, bigbag: { uz: 'katta qop', ru: 'биг-бэг', en: 'big bag' }, ibc: { uz: 'yevrokub', ru: 'еврокуб', en: 'IBC tank' },
-  l: { uz: 'litr', ru: 'литр', en: 'litre' }, can: { uz: 'kanistr', ru: 'канистра', en: 'canister' }, container: { uz: 'konteyner', ru: 'контейнер', en: 'container' },
+  l: { uz: 'litr', ru: 'литр', en: 'litre' }, can: { uz: 'kanistr', ru: 'канистра', en: 'canister' }, barrel: { uz: 'bochka', ru: 'бочка', en: 'barrel' }, container: { uz: 'konteyner', ru: 'контейнер', en: 'container' },
 };
 
 // ── Formatlash: bir xil bo'shliq bilan, server va brauzerda bir xil natija ──

@@ -25,13 +25,21 @@ async function newBatch(q: Q, s: Staff, product: string, qty: string, cost?: str
   const [b] = await q('insert into batches(code,product_id,received_qty,expires_at,base_cost_usd,unit_cost_usd,unit_cost) select $1,id,$3,coalesce($4::date,(current_date+make_interval(months=>shelf_months))::date),$5,$5,$6 from products where id=$2 returning id', [await nextNo(q, 'P'), product, qty, expiresAt ?? null, usd, q6(c)]); return b!.id;
 }
 const alive = (q: Q, id: string) => one(q, 'select id,name from products where id=$1 and deleted_at is null', [id], 'Mahsulot topilmadi');
-/** Kelgan tovarni to'g'ridan-to'g'ri omborga qo'shish. */
-export async function intake(q: Q, s: Staff, wh: number, items: { productId: string; qty: string; cost?: string | null; expiresAt?: string | null }[], note?: string, key?: string) {
+export type Coming = { productId: string; qty: string; unit?: string; unitKg?: string | null; cost?: string | null; expiresAt?: string | null };
+/** Og'irligi har xil bo'ladigan birliklar: oxirgi kirimda nechta kilo bo'lgani eslab qolinadi. */
+export const LAST_UNIT = "(select jsonb_object_agg(x.unit,x.unit_kg) from (select distinct on (l.unit) l.unit,l.unit_kg from stock_doc_lines l join stock_docs d on d.id=l.doc_id where l.product_id=p.id and l.unit in ('barrel','l') order by l.unit,d.created_at desc) x)";
+/** Bitta birlik necha kilo. Chegara barmoq xatosini ushlaydi: litrga 200 yozib yuborilmasin. */
+async function unitKg(q: Q, i: Coming): Promise<string> {
+  const u = i.unit ?? 'kg'; if (u === 'kg') return '1'; if (u === 't') return '1000'; const p = await one(q, `select bag_kg,density,${LAST_UNIT} last from products p where id=$1`, [i.productId]); if (u === 'bag' || u === 'can') return p.bag_kg;
+  const v = i.unitKg ?? p.last?.[u] ?? (u === 'l' ? p.density : null); const [min, max, name] = u === 'l' ? [0.2, 5, 'litr'] : [5, 2000, 'bochka']; if (!v) throw bad(`1 ${name} necha kilo ekanini yozing`, 'UNIT_KG'); if (D(v).lt(min) || D(v).gt(max)) throw bad(`1 ${name} og‘irligi ${num(min, 1)} dan ${num(max, 0)} kg gacha bo‘ladi`, 'UNIT_KG'); return String(v);
+}
+/** Kelgan tovarni to'g'ridan-to'g'ri omborga qo'shish. Birlik va tannarx kiloga o'giriladi. */
+export async function intake(q: Q, s: Staff, wh: number, items: Coming[], note?: string, key?: string) {
   if (key) { const [was] = await q('select id,no from stock_docs where key=$1', [key]); if (was) return was; }
   await one(q, 'select id from warehouses where id=$1 and active', [wh], 'Ombor topilmadi'); const [d] = await q("insert into stock_docs(no,kind,status,warehouse_id,reason,created_by,approved_by,closed_at,key) values ($1,'intake','done',$2,$3,$4,$4,now(),$5) returning id,no", [await nextNo(q, 'KRM'), wh, note || null, s.id, key ?? null]);
   for (const i of [...items].sort((a, b) => (a.productId < b.productId ? -1 : 1))) {
-    await alive(q, i.productId); const b = await newBatch(q, s, i.productId, i.qty, i.cost, i.expiresAt); await q('insert into stock_doc_lines(doc_id,product_id,batch_id,qty) values ($1,$2,$3,$4)', [d!.id, i.productId, b, i.qty]);
-    await stock.putBatch(q, i.productId, b, wh, i.qty, { no: d!.no, kind: 'receipt', user: s.id, note }); await tellWaiting(q, i.productId); await audit(q, s.id, 'stock.intake', 'product', i.productId, null, { qty: i.qty, no: d!.no, ...(i.cost && can(s, 'costs.read') ? { cost: i.cost } : {}) });
+    await alive(q, i.productId); const per = await unitKg(q, i); const qty = q6(D(i.qty).mul(per)); const b = await newBatch(q, s, i.productId, qty, i.cost ? q6(D(i.cost).div(per)) : null, i.expiresAt); await q('insert into stock_doc_lines(doc_id,product_id,batch_id,qty,unit,unit_qty,unit_kg) values ($1,$2,$3,$4,$5,$6,$7)', [d!.id, i.productId, b, qty, i.unit ?? 'kg', i.qty, per]);
+    await stock.putBatch(q, i.productId, b, wh, qty, { no: d!.no, kind: 'receipt', user: s.id, note }); await tellWaiting(q, i.productId); await audit(q, s.id, 'stock.intake', 'product', i.productId, null, { qty, no: d!.no, ...(i.cost && can(s, 'costs.read') ? { cost: i.cost } : {}) });
   }
   return d!;
 }

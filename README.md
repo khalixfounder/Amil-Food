@@ -36,11 +36,14 @@ Testlar haqiqiy PostgreSQL ustida, alohida `amil_test_*` bazalarida yuradi va is
 Grafik va tahlil, Hisobotlar, Xaridlar, Yetkazish, Soliq va 1C, Maxsus narxlar, Dollar bilan ishlash, Partiya va muddat, Omborlararo ko‘chirish boshida yashirin turadi. Super Admin ularni “Sozlamalar → Funksiyalar”da bittalab yoki “To‘liq” tugmasi bilan yoqadi. O‘chirilgan funksiyaning ma’lumoti o‘chmaydi.
 
 - Yangi mahsulot “Saytga chiqarish” yoqilsa darrov saytda ko‘rinadi, o‘chirilsa faqat kabinetda turadi.
-- Asosiy ish quroli telefon. Bosh oynada to‘rtta tez tugma bor: Yangi buyurtma, Tovar keldi, To‘lov olish, Xarajat yozish. Telefonda ro‘yxatlar ixcham, kompyuterda batafsil chiqadi.
+- Asosiy ish quroli telefon. Bosh oynada to‘rtta tez tugma bor: Savdo qilish, Tovar keldi, To‘lov olish, Xarajat yozish. Telefonda ro‘yxatlar ixcham, kompyuterda batafsil chiqadi.
 - Yangi mahsulot uchun nom, toifa, qadoq va narx yetarli. Qolgani “Qo‘shimcha ma’lumot” ichida, keyin ham to‘ldirsa bo‘ladi.
-- Yangi yuk kelsa, Ombordagi “Tovar keldi” yoki mahsulot yonidagi “+” bosilib, kilosi yoziladi. Qoldiq darrov ko‘payadi.
+- “Savdo qilish”da hamma mahsulot suratli katakchalarda chiqadi, ustida qoldig‘i. Smena birinchi mahsulot bosilganda so‘raladi. Chek 80 mm printerga mos, pastida shtrix-kodi bor.
+- “Cheklar” alohida bo‘lim: davr jami, to‘lov turlari, qidiruv, chop etish, qaytarish va bekor qilish.
+- Yangi yuk kelsa, Ombordagi “Tovar keldi” yoki mahsulot yonidagi “+” bosiladi. Kilogramm, tonna, qop, bochka va litrda yozsa bo‘ladi, qoldiq kiloda yuradi. Bochka va litrning og‘irligi bir marta yoziladi, keyin o‘zi chiqadi.
+- Smenani yopish, kirim, pul yozuvi, tasdiq kabi muhim amallardan oldin dastur qayta so‘raydi.
 - Inventarizatsiyada har mahsulotga bitta son yoziladi. Yozilmagani o‘zgarmaydi, sanagandan keyingi savdo farqqa qo‘shilmaydi. Super Adminniki darrov, boshqa xodimniki Rahbar tasdig‘idan keyin kuchga kiradi.
-- Mahsulotni faqat Super Admin butunlay o‘chiradi. Eski chek va hisobotlarda nomi qoladi.
+- Mahsulot va xodimni faqat Super Admin butunlay o‘chiradi. Eski chek va hisobotlarda nomi qoladi. Smenasi ochiq yoki zimmasida naqd puli bor xodim o‘chmaydi.
 - Mijozlar va Qarzlar alohida bo‘lim: birida aloqa, buyurtma va shaxsiy narx, ikkinchisida hisob, to‘lov, va’da va limit.
 - Har xodim o‘z telefoni va parolini o‘zi almashtiradi. Super Admin istalgan xodimning ma’lumoti va parolini o‘zgartiradi.
 - Excel va hisobot PDF fayllarini faqat Super Admin yuklab oladi. Buni server ham tekshiradi, har yuklash tarixga yoziladi.

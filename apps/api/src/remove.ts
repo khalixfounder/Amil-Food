@@ -1,4 +1,4 @@
-import { D, one, nextNo, audit, emit, conflict, type Q, type Row } from './core.ts';
+import { D, one, nextNo, audit, emit, bad, conflict, type Q, type Row } from './core.ts';
 import * as stock from './stock.service.ts';
 
 const HAS = (t: string, parent: string) => `exists(select 1 from ${t} i where i.${parent}=o.id and i.product_id=$1)`;
@@ -28,4 +28,21 @@ export async function removeProduct(q: Q, id: string, user: string, writeOff: bo
   if (keep) { await q('update product_units set active=false,barcode=null where product_id=$1', [id]); await q("update products set status='archived',deleted_at=now(),popular=false,offline_quota=0,sku=left(sku,30)||' #'||$2,slug=left(slug,70)||'-'||$2,updated_at=now() where id=$1", [id, tail]); }
   else { await q('update leads set product_id=null where product_id=$1', [id]); await q('delete from stock_totals where product_id=$1', [id]); await q('delete from products where id=$1', [id]); const f = /^\/api\/files\/(.+)$/.exec(p.photo ?? '')?.[1]; if (f) await q('delete from files where id=$1', [f]); }
   await audit(q, user, 'product.delete', 'product', id, { name: p.name, sku: p.sku, ...(D(p.qty).gt(0) ? { qty: D(p.qty).toString() } : {}) }, null); await emit(q, 'product', { productId: id, public: true }); return { ok: true, gone: !keep };
+}
+
+const userOf = (q: Q, id: string, lock = '') => one(q, `select u.id,u.name,u.phone,u.status,r.key role from users u join roles r on r.id=u.role_id where u.id=$1 and u.deleted_at is null ${lock}`, [id], 'Xodim topilmadi');
+/** Xodim zimmasida qolgan ish: ochiq smena, yo'ldagi reys, topshirilmagan naqd. Mijozlari boshqaga o'tkaziladi. */
+export async function userRemovalOf(q: Q, id: string): Promise<Row> {
+  const u = await userOf(q, id); const busy = await q("select no,'shift' kind from shifts where user_id=$1 and closed_at is null union all select no,'trip' from trips where driver_id=$1 and status<>'done' order by 1", [id]);
+  const [c] = await q("select coalesce(sum(case when method='driver' then amount else -amount end),0) v from payments where user_id=$1 and (method='driver' or kind='driver_handover')", [id]); const [n] = await q("select (select count(*)::int from companies where manager_id=$1) customers,(select count(*)::int from tasks where assignee=$1 and status='open') tasks", [id]); return { ...u, busy, cash: D(c!.v).gt(0) ? c!.v : '0', ...n };
+}
+/** Hali hech narsa qilmagan xodim bazadan butunlay o'chadi. Ishlagani ro'yxatdan yo'qoladi, kira olmaydi, telefoni bo'shaydi; eski chek va tarixda ismi qoladi. */
+export async function removeUser(q: Q, id: string, me: string, handTo: string | null) {
+  if (id === me) throw bad('O‘zingizni o‘chira olmaysiz', 'SELF'); await userOf(q, id, 'for update of u'); const u = await userRemovalOf(q, id);
+  if (u.busy.length) throw conflict(`Avval yakunlang: ${u.busy.map((x: Row) => x.no).join(', ')}`, 'USER_BUSY'); if (D(u.cash).gt(0)) throw conflict(`Zimmasida ${D(u.cash).toFixed(0)} so‘m naqd bor`, 'CASH_HELD');
+  if (u.role === 'super_admin') { const [n] = await q("select count(*)::int n from users u join roles r on r.id=u.role_id where r.key='super_admin' and u.status='active' and u.id<>$1", [id]); if (!n!.n) throw conflict('Oxirgi Super Adminni o‘chirib bo‘lmaydi'); }
+  const to = handTo ? (await one(q, "select id from users where id=$1 and status='active' and id<>$2", [handTo, id], 'Xodim topilmadi')).id : null; await q('update companies set manager_id=$2 where manager_id=$1', [id, to]); await q("update tasks set assignee=$2 where assignee=$1 and status='open'", [id, to]); await q('delete from sessions where user_id=$1', [id]);
+  await q('savepoint gone'); let keep = false; try { await q('delete from users where id=$1', [id]); } catch (e: any) { if (e.code !== '23503') throw e; await q('rollback to savepoint gone'); keep = true; }
+  if (keep) await q("update users set status='dismissed',deleted_at=now(),phone='x-'||id,password_hash=null,invite_hash=null,invite_expires=null,telegram_id=null where id=$1", [id]);
+  await audit(q, me, 'user.delete', 'user', id, { name: u.name, phone: u.phone, role: u.role }, null); return { ok: true, gone: !keep };
 }
