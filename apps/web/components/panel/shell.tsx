@@ -8,8 +8,9 @@ import { Icon, type IconName } from '../icons';
 import { Ava, Empty, F, PanelCtx, Sheet, useAct, useAsk, usePanel, useWatch, type Me, type Meta, type Row } from './kit';
 import { call, toast, useLoad, type ApiError } from '@/lib/client';
 import { tel, tgName } from '@/lib/i18n';
+import { refreshIfOld } from '@/lib/fresh';
 
-const L = (f: () => Promise<object>, k: string) => lazy(async () => ({ default: (await f() as Record<string, ComponentType>)[k]! }));
+const L = (f: () => Promise<object>, k: string) => lazy(async () => ({ default: (await f().catch((e) => { if (refreshIfOld(e)) return new Promise<never>(() => {}); throw e; }) as Record<string, ComponentType>)[k]! }));
 type Item = { k: string; g: number; i: IconName; uz: string; ru: string; can: string[]; mod?: string; C: ComponentType; badge?: 'orders' | 'approvals' | 'leads' | 'tax' };
 const NAV: Item[] = [
   { k: '', g: 0, i: 'dash', uz: 'Bosh oyna', ru: 'Главная', can: ['reports.read'], C: L(() => import('./home'), 'Home') },
