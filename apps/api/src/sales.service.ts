@@ -38,7 +38,8 @@ export async function createOrder(q: Q, i: OrderIn): Promise<Row> {
   if (!i.lines.length) throw bad('Savat bo‘sh');
   const rate = await currentRate(q); const items: Row[] = []; let needOk: string[] = [];
   for (const l of i.lines) {
-    const [p] = await q('select * from products where id=$1', [l.productId]); if (!p || p.status !== 'published' || !p.channels.includes(i.channel === 'manager' ? 'site' : i.channel)) throw notFound('Mahsulot sotuvda yo‘q');
+    const [p] = await q('select * from products where id=$1', [l.productId]); // Saytdan olingan mahsulotni xodim kassada va buyurtmada sotaveradi, mijozning o'zi esa buyurtma bera olmaydi
+    const shown = ['pos', 'manager'].includes(i.channel) ? ['published', 'draft'] : ['published']; if (!p || p.deleted_at || !shown.includes(p.status) || !p.channels.includes(i.channel === 'manager' ? 'site' : i.channel)) throw notFound('Mahsulot sotuvda yo‘q');
     const f = await unitFactor(q, p.id, l.unit); const qty = q6(D(l.qty).mul(f)); if (D(qty).lte(0)) throw bad('Miqdor noldan katta bo‘lsin');
     if ((i.channel === 'site' || i.channel === 'bot') && D(qty).lt(p.min_order)) throw bad(`${p.name.uz}: eng kam buyurtma ${D(p.min_order).toString()} kg`, 'MIN_ORDER', { productId: p.id });
     const pr = await priceOf(q, p, qty, i.guest ? null : i.company, rate); if (!pr) throw bad(`${p.name.uz}: narx qo‘yilmagan`, 'NO_PRICE');
