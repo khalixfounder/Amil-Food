@@ -188,3 +188,6 @@
 @media (max-width: 700px) { .bar.sc > .p-q { flex: 1 1 0; } .sh .save > .btn { padding-inline: 10px; } }
 /* Beshta pul summasi telefonda uch ustunga sig'maydi: ikki ustunga o'tadi */
 @media (max-width: 700px) { .st[data-n="5"][data-few=false]:not([role=group]):nth-child(n) { grid-template-columns: repeat(2, minmax(0, 1fr)); } .st[data-n="5"][data-few=false]:not([role=group]) > :nth-child(n) { grid-column: auto; } .st[data-n="5"][data-few=false]:not([role=group]) > :last-child:nth-child(n) { grid-column: 1 / -1; } }
+/* Bot: ulash qadamlari */
+.bs { display: grid; gap: 16px; margin: 20px 0 24px; counter-reset: b; } .bs li { display: flex; gap: 14px; counter-increment: b; } .bs li::before { content: counter(b); display: grid; place-items: center; flex: none; width: 30px; height: 30px; border-radius: 50%; background: var(--forest); color: #fff; font-size: 15px; font-weight: 700; } .bs li > div { padding-top: 3px; font-weight: 600; } .bs small { display: block; margin-top: 4px; color: var(--mute); font-size: 14px; font-weight: 400; line-height: 1.5; } .bs .btn { display: flex; width: fit-content; margin-top: 10px; } .bs-s { display: grid; align-content: center; gap: 14px; }
+.st b[data-long=true] { font-size: clamp(16px, 1.6vw, 22px); letter-spacing: -.045em; }

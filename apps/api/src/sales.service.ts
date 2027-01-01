@@ -28,11 +28,16 @@ export async function unitFactor(q: Q, product: string, unit: string): Promise<s
 export type Line = { productId: string; unit: string; qty: string; price?: string; expected?: string };
 export type OrderIn = { channel: 'site' | 'bot' | 'pos' | 'manager'; company: string | null; contact: string | null; warehouse: number; lines: Line[]; method: string; delivery?: string; address?: string; comment?: string; due?: string | null; staff?: Staff | null; shift?: string | null; key?: string | null; guest?: boolean; approval?: string | null; offlineShift?: string | null };
 
+/** Raqamini botda tasdiqlagan mijozga xabarlar Telegramga boradi. */
+export async function linkTelegram(q: Q, phone: string) {
+  const [c] = await q('select chat_id,lang from bot_chats where phone=$1 and not blocked order by seen_at desc limit 1', [phone]); if (!c) return;
+  await q('update contacts set telegram_id=null where telegram_id=$1 and not (phone=$2 and active)', [c.chat_id, phone]); await q("update contacts set telegram_id=$1,lang=coalesce(nullif($3,''),lang) where phone=$2 and active", [c.chat_id, phone, c.lang]);
+}
 /** Mijoz telefoni bo'yicha topiladi. Yangi raqam bo'lsa “Mijozlar”ga qo'shiladi, mavjud mijoz ma'lumoti ustidan yozilmaydi. */
 export async function customerFor(q: Q, i: { name: string; phone: string; company?: string | null; address?: string | null; lang?: string; source: 'site' | 'bot' }): Promise<{ company: string; contact: string }> {
   await q('select pg_advisory_xact_lock(hashtextextended($1,1))', [i.phone]); const [k] = await q('select id,company_id from contacts where phone=$1 and active', [i.phone]); if (k?.company_id) return { company: k.company_id, contact: k.id };
   const [c] = await q("insert into companies(name,address,status,source) values ($1,$2,'approved',$3) returning id", [i.company || i.name, i.address ?? null, i.source]);
-  const [n] = await q('insert into contacts(company_id,name,phone,lang) values ($1,$2,$3,$4) on conflict (phone) where active do update set company_id=$1,name=$2,lang=$4 returning id', [c!.id, i.name, i.phone, i.lang ?? 'uz']); await emit(q, 'customer'); return { company: c!.id, contact: n!.id };
+  const [n] = await q('insert into contacts(company_id,name,phone,lang) values ($1,$2,$3,$4) on conflict (phone) where active do update set company_id=$1,name=$2,lang=$4 returning id', [c!.id, i.name, i.phone, i.lang ?? 'uz']); await linkTelegram(q, i.phone); await emit(q, 'customer'); return { company: c!.id, contact: n!.id };
 }
 export async function createOrder(q: Q, i: OrderIn): Promise<Row> {
   if (!i.lines.length) throw bad('Savat bo‘sh');

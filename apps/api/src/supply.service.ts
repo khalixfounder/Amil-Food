@@ -1,6 +1,7 @@
 import { D, sumBy, m2, q6, bad, can, conflict, denied, one, nextNo, emit, audit, requestApproval, notify, currentRate, type Q, type Row, type Staff } from './core.ts';
 import { num } from '@amil/shared';
 import * as stock from './stock.service.ts';
+import * as money from './money.service.ts';
 
 export async function createPurchase(q: Q, s: Staff, i: { supplierId: string; warehouseId: number; currency: string; rate?: string; eta?: string; note?: string; items: { productId: string; qty: string; price: string }[] }) {
   const rate = i.rate ?? (await currentRate(q));
@@ -18,7 +19,7 @@ export async function approvePurchase(q: Q, id: string, user: string) {
   await audit(q, user, 'purchase.approve', 'purchase', id);
 }
 /** “Kelganda xabar bering” deganlarga aytadi. */
-async function tellWaiting(q: Q, product: string) { for (const w of await q('update stock_subscriptions set notified_at=now() where product_id=$1 and notified_at is null returning phone', [product])) { const [n] = await q('select name from products where id=$1', [product]); await notify(q, { phone: w.phone }, 'back_in_stock', { product: n!.name.uz }); } }
+async function tellWaiting(q: Q, product: string) { for (const w of await q('update stock_subscriptions set notified_at=now() where product_id=$1 and notified_at is null returning phone', [product])) { const [n] = await q('select name from products where id=$1', [product]); const [c] = await q('select chat_id,lang from bot_chats where phone=$1 and not blocked order by seen_at desc limit 1', [w.phone]); await notify(q, { phone: w.phone, telegram: c?.chat_id, lang: c?.lang }, 'back_in_stock', { product: (c?.lang === 'ru' && n!.name.ru) || n!.name.uz }); } }
 /** Xaridsiz partiya. Tannarx yozilmasa shu mahsulotning oxirgisi, muddat yozilmasa yaroqlilik oyi olinadi. */
 async function newBatch(q: Q, s: Staff, product: string, qty: string, cost?: string | null, expiresAt?: string | null): Promise<string> {
   if (expiresAt && Date.parse(expiresAt) <= Date.now()) throw bad('Yaroqlilik muddati o‘tgan yukni qabul qilib bo‘lmaydi', 'EXPIRED'); const [last] = await q('select unit_cost from batches where product_id=$1 and unit_cost>0 order by received_at desc limit 1', [product]); const c = cost && can(s, 'costs.read') ? cost : last?.unit_cost ?? '0'; const usd = q6(D(c).div(await currentRate(q)));
@@ -33,13 +34,30 @@ async function unitKg(q: Q, i: Coming): Promise<string> {
   const u = i.unit ?? 'kg'; if (u === 'kg') return '1'; if (u === 't') return '1000'; const p = await one(q, `select bag_kg,density,${LAST_UNIT} last from products p where id=$1`, [i.productId]); if (u === 'bag' || u === 'can') return p.bag_kg;
   const v = i.unitKg ?? p.last?.[u] ?? (u === 'l' ? p.density : null); const [min, max, name] = u === 'l' ? [0.2, 5, 'litr'] : [5, 2000, 'bochka']; if (!v) throw bad(`1 ${name} necha kilo ekanini yozing`, 'UNIT_KG'); if (D(v).lt(min) || D(v).gt(max)) throw bad(`1 ${name} og‘irligi ${num(min, 1)} dan ${num(max, 0)} kg gacha bo‘ladi`, 'UNIT_KG'); return String(v);
 }
-/** Kelgan tovarni to'g'ridan-to'g'ri omborga qo'shish. Birlik va tannarx kiloga o'giriladi. */
-export async function intake(q: Q, s: Staff, wh: number, items: Coming[], note?: string, key?: string) {
+export type GoodsPay = { how: 'now' | 'debt'; supplier?: string; accountId?: number; amount?: string; days?: number };
+/** Yetkazib beruvchi nomi yozilsa shu topiladi, bo'lmasa ochiladi: kirim qilayotgan odam boshqa bo'limga o'tib yurmaydi. */
+export async function supplierBy(q: Q, name?: string | null): Promise<string | null> { const n = name?.trim(); if (!n) return null; const [s] = await q('select id from suppliers where lower(name)=lower($1) order by active desc limit 1', [n]); if (s) { await q('update suppliers set active=true where id=$1', [s.id]); return s.id; } return (await q("insert into suppliers(name,currency,payment_days) values ($1,'UZS',14) returning id", [n]))[0]!.id; }
+/** Mahsulot sotib olishga ketgan pul. Foydadan ayrilmaydi: tannarx sotilganda hisobga olinadi. */
+export async function payGoods(q: Q, s: Staff, i: { accountId: number; amount: string; supplier: string | null; note?: string | null }) {
+  if (!can(s, 'cash.write')) throw denied(); const a = await one(q, 'select * from cash_accounts where id=$1 and active', [i.accountId], 'Hisob topilmadi'); await money.mustHave(q, a.id, i.amount);
+  const p = await money.addPayment(q, { direction: 'out', supplier: i.supplier, account: a.id, kind: 'goods', method: a.kind, currency: a.currency, amount: i.amount, rate: await currentRate(q), note: i.note ?? undefined, user: s.id }); await audit(q, s.id, 'payment.goods', 'payment', p.id, null, { no: p.no, amount: i.amount, note: i.note }); return p;
+}
+/** Kelgan tovarni to'g'ridan-to'g'ri omborga qo'shish. Birlik va tannarx kiloga o'giriladi. Puli shu yerning o'zida to'lanadi yoki qarzga yoziladi. */
+export async function intake(q: Q, s: Staff, wh: number, items: Coming[], note?: string, key?: string, pay?: GoodsPay) {
   if (key) { const [was] = await q('select id,no from stock_docs where key=$1', [key]); if (was) return was; }
   await one(q, 'select id from warehouses where id=$1 and active', [wh], 'Ombor topilmadi'); const [d] = await q("insert into stock_docs(no,kind,status,warehouse_id,reason,created_by,approved_by,closed_at,key) values ($1,'intake','done',$2,$3,$4,$4,now(),$5) returning id,no", [await nextNo(q, 'KRM'), wh, note || null, s.id, key ?? null]);
   for (const i of [...items].sort((a, b) => (a.productId < b.productId ? -1 : 1))) {
     await alive(q, i.productId); const per = await unitKg(q, i); const qty = q6(D(i.qty).mul(per)); const b = await newBatch(q, s, i.productId, qty, i.cost ? q6(D(i.cost).div(per)) : null, i.expiresAt); await q('insert into stock_doc_lines(doc_id,product_id,batch_id,qty,unit,unit_qty,unit_kg) values ($1,$2,$3,$4,$5,$6,$7)', [d!.id, i.productId, b, qty, i.unit ?? 'kg', i.qty, per]);
     await stock.putBatch(q, i.productId, b, wh, qty, { no: d!.no, kind: 'receipt', user: s.id, note }); await tellWaiting(q, i.productId); await audit(q, s.id, 'stock.intake', 'product', i.productId, null, { qty, no: d!.no, ...(i.cost && can(s, 'costs.read') ? { cost: i.cost } : {}) });
+  }
+  const supplier = await supplierBy(q, pay?.supplier); if (supplier) { await q('update stock_docs set supplier_id=$2 where id=$1', [d!.id, supplier]); await q('update batches set supplier_id=$2 where id in (select batch_id from stock_doc_lines where doc_id=$1)', [d!.id, supplier]); } const say = [d!.no, note].filter(Boolean).join(', ');
+  if (pay) {
+    const [t] = await q('select coalesce(sum(l.qty*b.unit_cost),0)::numeric(18,2) v from stock_doc_lines l join batches b on b.id=l.batch_id where l.doc_id=$1', [d!.id]);
+    if (pay.how === 'now') { if (!pay.accountId || !pay.amount) throw bad('Qaysi hisobdan qancha to‘langanini yozing', 'GOODS_PAY'); const p = await payGoods(q, s, { accountId: pay.accountId, amount: pay.amount, supplier, note: say }); await q('update stock_docs set payment_id=$2 where id=$1', [d!.id, p.id]); }
+    else {
+      if (!can(s, 'cash.write')) throw denied(); if (!supplier) throw bad('Kimdan qarzga olganingizni yozing', 'GOODS_SUPPLIER'); const sum = pay.amount ?? t!.v; if (D(sum).lte(0)) throw bad('Qarz summasini yozing', 'GOODS_PAY'); const [sp] = await q('select payment_days from suppliers where id=$1', [supplier]);
+      const [v] = await q("insert into invoices(no,kind,supplier_id,currency,rate,amount,due_date) values ($1,'payable',$2,'UZS',1,$3,current_date+$4::int) returning id,no", [await nextNo(q, 'YH'), supplier, m2(sum), pay.days ?? sp!.payment_days]); await q('update stock_docs set invoice_id=$2 where id=$1', [d!.id, v!.id]); await audit(q, s.id, 'goods.debt', 'invoice', v!.id, null, { no: v!.no, amount: m2(sum) }); await emit(q, 'money');
+    }
   }
   return d!;
 }

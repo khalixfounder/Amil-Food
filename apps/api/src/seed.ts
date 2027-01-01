@@ -1,7 +1,7 @@
 import { hash } from '@node-rs/argon2';
 import { Db, D, m2, q6, type Q, type Staff } from './core.ts';
 import { migrate } from './migrate.ts';
-import { norm } from './shop.controller.ts';
+import { norm } from './shop.service.ts';
 import { pullCbuRate } from './worker.ts';
 import { createPurchase, receivePurchase, spreadCosts } from './supply.service.ts';
 import { posSale, createOrder, confirmOrder, shipOrder, deliverOrder } from './sales.service.ts';

@@ -4,10 +4,12 @@ import { createReadStream } from 'node:fs';
 import { hash } from '@node-rs/argon2';
 import { z } from 'zod';
 import { Db, StaffOnly, Me, parse, zId, zPos, zNum, zDate, zPhone, zPass, D, m2, q6, can, boss, bad, conflict, denied, one, audit, emit, sha, token, notify, currentRate, type Staff, type Row } from './core.ts';
-import { norm } from './shop.controller.ts';
+import { norm } from './shop.service.ts';
 import { customerFor, unitFactor } from './sales.service.ts';
 import { removalOf, removeProduct, removeUser, userRemovalOf } from './remove.ts';
 import { backup, pathOf, state } from './backup.ts';
+import { botConf, setupBot, TgError, wakeBot } from './bot.ts';
+import { seal } from './crypt.ts';
 import { ADVANCED, PERMISSIONS, UNIT_LABEL, INDUSTRIES, unitChain } from '@amil/shared';
 
 const i18n = z.object({ uz: z.string().max(6000).default(''), ru: z.string().max(6000).default(''), en: z.string().max(6000).default('') });
@@ -110,6 +112,16 @@ export class AdminController {
   @Post('admin/view') @StaffOnly('modules.write') async view(@Me() me: Staff, @Body() b: unknown) { const { simple } = parse(z.object({ simple: z.boolean() }), b); await this.db.tx(async (q) => { await q('update modules set enabled=locked or not ($1 and key=any($2))', [simple, ADVANCED]); await audit(q, me.id, 'module.view', 'module', null, null, { simple }); }); return { ok: true }; }
   @Post('admin/modules/:key') @StaffOnly('modules.write') async module(@Me() me: Staff, @Param('key') key: string, @Body() b: unknown) { const { enabled } = parse(z.object({ enabled: z.boolean() }), b); const m = await one(this.db.q, 'select * from modules where key=$1', [key]); if (m.locked) throw conflict('Bu modulsiz tizim ishlamaydi'); await this.db.q('update modules set enabled=$2 where key=$1', [key, enabled]); await audit(this.db.q, me.id, 'module.toggle', 'module', key, { enabled: m.enabled }, { enabled }); return { ok: true }; }
   @Post('admin/templates/:key') @StaffOnly('modules.write') async tpl(@Me() me: Staff, @Param('key') key: string, @Body() b: unknown) { const i = parse(z.object({ uz: z.string().min(3).max(1000), ru: z.string().min(3).max(1000) }), b); await one(this.db.q, 'update templates set uz=$2,ru=$3 where key=$1 returning key', [key, i.uz, i.ru]); await audit(this.db.q, me.id, 'template.update', 'template', key, null, i); return { ok: true }; }
+  // ── Telegram savdo boti. Token shifrlangan turadi va hech qachon qaytarib ko'rsatilmaydi ──
+  @Get('admin/bot') @StaffOnly('modules.write') async bot(@Me() me: Staff) {
+    boss(me); const q = this.db.q; const { token: live, config: c } = await botConf(q); const [n] = await q("select (select count(*)::int from bot_chats where not blocked) chats,(select count(*)::int from bot_chats where phone is not null and not blocked) known,(select count(*)::int from orders where channel='bot' and status<>'cancelled') orders,(select count(*)::int from users where telegram_id is not null and status='active') staff");
+    return { ...n, on: !!live, saved: !!c.username, username: c.username ?? null, name: c.name ?? null, error: c.error ?? null, app: (process.env.SITE_URL ?? '').startsWith('https://') };
+  }
+  @Post('admin/bot') @StaffOnly('modules.write') async botSet(@Me() me: Staff, @Body() b: unknown) {
+    boss(me); const i = parse(z.object({ token: z.string().trim().regex(/^\d{6,14}:[\w-]{30,64}$/, 'BotFather bergan uzun kod bo‘lsin').optional(), on: z.boolean().default(true) }), b); const q = this.db.q; const [was] = await q("select config,secret from connections where key='bot'"); if (!i.token) { if (!was?.secret) throw bad('Avval BotFather bergan kodni kiriting', 'BOT_TOKEN'); await q("update connections set config=config||jsonb_build_object('on',$1::boolean,'error',null),updated_at=now() where key='bot'", [i.on]); await audit(q, me.id, i.on ? 'bot.on' : 'bot.off', 'setting', 'bot'); wakeBot(); return { ok: true }; }
+    const x = await setupBot(i.token).catch((e) => { if (!(e instanceof TgError)) throw e; throw bad([401, 404].includes(e.code) ? 'Telegram bu kodni tanimadi. BotFather’dan qaytadan nusxa oling' : 'Telegramga ulanib bo‘lmadi. Internetni tekshirib, qayta urinib ko‘ring', 'BOT_TOKEN'); });
+    await q("insert into connections(key,config,secret) values ('bot',$1,$2) on conflict (key) do update set config=$1,secret=$2,updated_at=now()", [JSON.stringify({ on: true, ...x }), seal(i.token)]); await audit(q, me.id, 'bot.connect', 'setting', 'bot', null, { username: x.username }); wakeBot(); return { ok: true, username: x.username };
+  }
   // ── Zaxira nusxa: ichida hamma ma'lumot bor, shuning uchun faqat Super Admin ──
   @Get('admin/backups') @StaffOnly('modules.write') backups(@Me() me: Staff) { boss(me); return state(); }
   @Post('admin/backups') @StaffOnly('modules.write') async backupNow(@Me() me: Staff) { boss(me); const c = await backup().catch((e) => { throw e?.getStatus ? e : bad(`Nusxa olinmadi: ${e.message}`, 'BACKUP'); }); await audit(this.db.q, me.id, 'backup.make', 'backup', c.name); return c; }

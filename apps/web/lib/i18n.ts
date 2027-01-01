@@ -1,4 +1,4 @@
-import { tr, type Lang } from '@amil/shared';
+import { ORDER_STATUS, tr, type Lang } from '@amil/shared';
 export const isLang = (s: string): s is Lang => s === 'uz' || s === 'ru' || s === 'en';
 /** Matn o'zi ishlatilgan joyda uch tilda turadi: l('Savat', 'Корзина', 'Cart') */
 export const pick = (lang: Lang) => <T>(uz: T, ru: T, en: T): T => (lang === 'uz' ? uz : lang === 'ru' ? ru : en);
@@ -19,7 +19,7 @@ export const PROBLEMS: { key: string; in: string[]; q: [string, string, string];
 ];
 export const SOURCES: Record<string, [string, string, string]> = { potato: ['Kartoshka', 'Картофель', 'Potato'], corn: ['Makkajo‘xori', 'Кукуруза', 'Corn'], wheat: ['Bug‘doy', 'Пшеница', 'Wheat'], tapioca: ['Tapioka', 'Тапиока', 'Tapioca'], pea: ['No‘xat', 'Горох', 'Pea'], rice: ['Guruch', 'Рис', 'Rice'] };
 export const LEVEL: [string, string, string][] = [['Yo‘q', 'Нет', 'None'], ['Past', 'Низкая', 'Low'], ['O‘rta', 'Средняя', 'Medium'], ['Yuqori', 'Высокая', 'High']];
-export const STATUS: Record<string, [string, string, string]> = { new: ['Yangi', 'Новый', 'New'], confirmed: ['Tasdiqlandi', 'Подтверждён', 'Confirmed'], picking: ['Yig‘ilyapti', 'Собирается', 'Being picked'], partial: ['Qisman jo‘natildi', 'Отгружен частично', 'Partly shipped'], shipped: ['Yo‘lda', 'В пути', 'On the way'], delivered: ['Yetkazildi', 'Доставлен', 'Delivered'], cancelled: ['Bekor qilingan', 'Отменён', 'Cancelled'], returned: ['Qaytarilgan', 'Возвращён', 'Returned'], closed: ['Yopilgan', 'Закрыт', 'Closed'] };
+export const STATUS = Object.fromEntries(Object.entries(ORDER_STATUS).map(([k, v]) => [k, [v.uz, v.ru, v.en!] as const]));
 export const date = (v: string | null | undefined, lang: Lang) => { if (!v) return ''; const d = new Date(v.length === 10 ? `${v}T12:00:00` : v); if (lang === 'en') return `${d.getDate()} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getMonth()]} ${d.getFullYear()}`; const p = (n: number) => String(n).padStart(2, '0'); return `${p(d.getDate())}.${p(d.getMonth() + 1)}.${d.getFullYear()}`; };
 export const tel = (p: string) => `tel:${p.replace(/[^+\d]/g, '')}`;
 export const phones = (c: { phone: string; phone2?: string }) => [c.phone, c.phone2].filter((x): x is string => !!x);

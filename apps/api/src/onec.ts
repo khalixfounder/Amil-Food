@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { XMLParser } from 'fast-xml-parser';
 import { D, m2, sha, bad, audit, emit, type Db, type Q, type Row } from './core.ts';
-import { norm } from './shop.controller.ts';
+import { norm } from './shop.service.ts';
 import { legal, link, netLines } from './tax.service.ts';
 
 // 1C bilan almashinuv: v8.1c.ru dagi “Протокол обмена с сайтом” va CommerceML 2.08. Aloqani doim 1C boshlaydi.

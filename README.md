@@ -41,8 +41,9 @@ Grafik va tahlil, Hisobotlar, Xaridlar, Yetkazish, Soliq va 1C, Maxsus narxlar, 
 - “Savdo qilish”da hamma mahsulot suratli katakchalarda chiqadi, ustida qoldig‘i. Smena birinchi mahsulot bosilganda so‘raladi. Chek 80 mm printerga mos, pastida shtrix-kodi bor.
 - “Cheklar” alohida bo‘lim: davr jami, to‘lov turlari, qidiruv, chop etish, qaytarish va bekor qilish.
 - Yangi yuk kelsa, Ombordagi “Tovar keldi” yoki mahsulot yonidagi “+” bosiladi. Kilogramm, tonna, qop, bochka va litrda yozsa bo‘ladi, qoldiq kiloda yuradi. Bochka va litrning og‘irligi bir marta yoziladi, keyin o‘zi chiqadi.
+- Kelgan mahsulotning puli shu yerning o‘zida yoziladi: hozir to‘landi (hisobdan chiqadi), qarzga olindi (“Yetkazib beruvchiga qarz”ga tushadi) yoki yozilmasin. Bu pul xarajat hisoblanmaydi: tannarx mahsulot sotilganda foydadan ayriladi, shuning uchun ikki marta ayrilmaydi.
 - Shtrix-kod telefon kamerasi bilan o‘qiladi. Jonli kamera faqat `https` manzilda ochiladi, boshqa joyda kod suratga olinadi.
-- Chek mijozga Telegram orqali yuboriladi: matn tayyor turadi, yuborishni xodim o‘zi bosadi. Bot kerak emas.
+- Chek mijozga Telegram orqali yuboriladi: matn tayyor turadi, yuborishni xodim o‘zi bosadi. Buning uchun bot kerak emas.
 - Xato yozilgan xarajat, to‘lov, kirim yoki o‘tkazma “Pul va xarajat”da bekor qilinadi. Yozuv o‘chmaydi: teskari yozuv tushadi, qarz qayta ochiladi. Xodim faqat bugungi o‘z yozuvini, Rahbar istalganini bekor qiladi.
 - Super Admin mijozni o‘chiradi va takror yozilganlarini birlashtiradi.
 - Smenani yopish, kirim, pul yozuvi, tasdiq kabi muhim amallardan oldin dastur qayta so‘raydi.
@@ -72,9 +73,9 @@ scripts          Lokal baza va ishga tushirish
 | `SITE_URL` | Saytning tashqi manzili |
 | `API_URL` | Sayt API’ni qayerdan oladi. Yig‘ish (`build`) paytida ham kerak |
 | `API_PORT`, `API_HOST` | API porti va manzili, odatda `4250` va `127.0.0.1` |
-| `SECRET_KEY` | Didox, kassa va 1C kalitlarini bazada shifrlash uchun uzun tasodifiy matn. Almashtirilsa, kalitlar qayta kiritiladi |
+| `SECRET_KEY` | Didox, kassa, 1C va bot kalitlarini bazada shifrlash uchun uzun tasodifiy matn. Almashtirilsa, kalitlar qayta kiritiladi |
 | `ESKIZ_TOKEN`, `ESKIZ_FROM` | SMS yuborish (Eskiz). Bularsiz xodim kabinetga kira olmaydi |
-| `TELEGRAM_BOT_TOKEN` | Telegram orqali xabar yuborish |
+| `TELEGRAM_BOT_TOKEN` | Shart emas: bot kaliti odatda kabinetda kiritiladi. Bu yerga yozilsa, kabinetdagisi o‘rniga shu ishlaydi |
 | `PG_BIN` | `pg_dump` turgan papka, o‘zi topilmasa |
 | `BACKUP_DIR` | Zaxira nusxalar papkasi, odatda `.data/zaxira` |
 | `PDF_FONT` | Kirill harfli TTF shrift yo‘li, serverda Arial yoki DejaVu bo‘lmasa |
@@ -101,27 +102,25 @@ Tiklash uchun dasturni to‘xtatib (`Ctrl+C`), quyidagini bajaring. Hozirgi hola
 npm run restore -- .data/zaxira/amil-2027-01-01-0900.dump
 ```
 
-`SECRET_KEY` yoki `.data/secret.key` nusxaga kirmaydi, uni alohida saqlang: usiz Didox, kassa va 1C kalitlari qayta kiritiladi.
+`SECRET_KEY` yoki `.data/secret.key` nusxaga kirmaydi, uni alohida saqlang: usiz Didox, kassa, 1C va bot kalitlari qayta kiritiladi.
 
-## Keyinchalik Telegram bot
+## Telegram savdo boti
 
-Bot saytdagi bilan bir xil yo‘ldan buyurtma beradi, mijoz ro‘yxatga o‘zi tushadi:
+Mijoz botda mahsulotlarni ko‘radi, qidiradi, savatga yig‘adi va buyurtma beradi. Katalog, narx, qoldiq va buyurtmalar navbati sayt bilan bitta, alohida baza yo‘q. O‘zbekcha va ruscha ishlaydi.
 
-```http
-POST /api/orders
-{
-  "name": "Ism", "phone": "+998901234567", "channel": "bot",
-  "lines": [{ "productId": "…", "unit": "bag", "qty": "2" }],
-  "method": "transfer", "delivery": "delivery", "address": "…",
-  "key": "takrorlanmas-kalit"
-}
-```
+Ulash (faqat Super Admin): Telegramda `@BotFather`ga `/newbot` yoziladi, u bergan kod “Sozlamalar → Telegram bot”ga qo‘yiladi. Kod bazada shifrlanib turadi va qayta ko‘rsatilmaydi.
 
-`key` bir xil bo‘lsa, buyurtma ikki marta yozilmaydi. Mahsulotlar: `GET /api/catalog/products?channel=bot`.
+- Bot Telegramdan xabarlarni o‘zi so‘rab turadi, shuning uchun domen va ochiq port kerak emas. Dastur turgan kompyuter o‘chsa yoki uxlab qolsa, bot ham javob bermaydi.
+- Bitta kod bilan bir vaqtda faqat bitta server ishlasin.
+- Telefon raqami faqat “Raqamimni yuborish” tugmasi orqali olinadi, ya’ni uni Telegram tasdiqlaydi. Mijoz faqat o‘z buyurtmalarini ko‘radi, qarz va hujjatlar botda yo‘q.
+- Raqami tasdiqlangan mijozga buyurtma holati, xodimga esa yangi buyurtma xabari Telegramda boradi.
+- `SITE_URL` `https` bo‘lsa, botda “Do‘kon” tugmasi chiqadi va sayt Telegram ichida ochiladi (Mini App).
+- Mahsulotni botdan olib qo‘yish: mahsulot sahifasida “Qayerda sotiladi”dan Telegram o‘chiriladi.
+- Qadoq suratlarining bot uchun nusxasi `apps/api/assets/pack` ichida, chunki Telegram shaffof fonni ko‘rsatmaydi.
 
 ## Hali qilinmagan
 
-Payme, Click va Uzum to‘lovi, marketpleyslar bilan ulanish va Telegram bot. To‘lov xizmatlari uchun shartnoma va kalitlar kerak. Fiskal kassa ulanmaguncha kassa cheki ichki chek hisoblanadi.
+Payme, Click va Uzum to‘lovi, Uzum Market kabi tashqi marketpleyslar bilan ulanish, xodimlar va rahbar uchun alohida botlar. To‘lov xizmatlari uchun shartnoma va kalitlar kerak. Fiskal kassa ulanmaguncha kassa cheki ichki chek hisoblanadi.
 
 ## Litsenziyalar
 

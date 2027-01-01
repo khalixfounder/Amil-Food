@@ -4,6 +4,7 @@ import { sweepExpired } from './stock.service.ts';
 import { pumpFiscal, syncInvoices } from './tax.service.ts';
 import { num } from '@amil/shared';
 import { backupIfDue } from './backup.ts';
+import { botConf, forget, tg, TgError } from './bot.ts';
 
 const log = (what: string, e: unknown) => console.error(`[worker] ${what}:`, e instanceof Error ? e.message : e);
 export async function pullCbuRate(db: Db) {
@@ -17,13 +18,13 @@ export async function escalate(q: Q) {
   for (const o of await q("update orders set escalated=1 where status='new' and channel in ('site','bot') and escalated=0 and created_at<now()-interval '10 minutes' returning no")) await notifyStaff(q, 'orders.write', 'order_waiting', { no: o.no, min: 10 });
   for (const o of await q("update orders set escalated=2 where status='new' and channel in ('site','bot') and escalated=1 and created_at<now()-interval '30 minutes' returning no")) await notifyStaff(q, 'approvals.decide', 'order_waiting', { no: o.no, min: 30 });
 }
-async function deliver(n: any) {
-  if (n.channel === 'telegram' && process.env.TELEGRAM_BOT_TOKEN) { const r = await fetch(`${process.env.TELEGRAM_API ?? 'https://api.telegram.org'}/bot${process.env.TELEGRAM_BOT_TOKEN}/sendMessage`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chat_id: n.recipient, text: n.body }), signal: AbortSignal.timeout(10000) }); if (!r.ok) throw new Error(`Telegram ${r.status}`); return 'sent'; }
+async function deliver(db: Db, n: any) {
+  if (n.channel === 'telegram') { const { token } = await botConf(db.q); if (token) try { await tg(token, 'sendMessage', { chat_id: n.recipient, text: n.body }, 10000); return 'sent'; } catch (e) { if (e instanceof TgError && e.code === 403) await forget(db.q, n.recipient); throw e; } }
   if (n.channel === 'sms' && process.env.ESKIZ_TOKEN) { const f = new URLSearchParams({ mobile_phone: n.recipient.replace(/\D/g, ''), message: n.body, from: process.env.ESKIZ_FROM ?? '4546' }); const r = await fetch('https://notify.eskiz.uz/api/message/sms/send', { method: 'POST', headers: { authorization: `Bearer ${process.env.ESKIZ_TOKEN}` }, body: f, signal: AbortSignal.timeout(10000) }); if (!r.ok) throw new Error(`Eskiz ${r.status}`); return 'sent'; }
   return 'logged'; // provayder ulanmagan: xabar jurnalda qoladi
 }
 export async function flushNotifications(db: Db) {
-  for (const n of await db.q("select * from notifications where status='queued' and send_after<=now() order by urgent desc,id limit 20")) { try { await db.q('update notifications set status=$2,attempts=attempts+1,sent_at=now(),error=null where id=$1', [n.id, await deliver(n)]); } catch (e: any) { await db.q("update notifications set attempts=attempts+1,error=$2,status=case when attempts>=2 then 'failed' else 'queued' end,send_after=now()+interval '1 minute'*(attempts+1) where id=$1", [n.id, String(e.message).slice(0, 200)]); } }
+  for (const n of await db.q("select * from notifications where status='queued' and send_after<=now() order by urgent desc,id limit 20")) { try { await db.q('update notifications set status=$2,attempts=attempts+1,sent_at=now(),error=null where id=$1', [n.id, await deliver(db, n)]); } catch (e: any) { await db.q("update notifications set attempts=attempts+1,error=$2,status=case when attempts>=2 then 'failed' else 'queued' end,send_after=now()+interval '1 minute'*(attempts+1) where id=$1", [n.id, String(e.message).slice(0, 200)]); } }
 }
 export async function daily(q: Q) {
   const lim = await setting(q, 'debt_days', { remind: 3, block: 7, problem: 30 });

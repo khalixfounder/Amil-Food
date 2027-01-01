@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { Icon } from '../icons';
 import { call, useLoad } from '@/lib/client';
-import { Bar, Empty, F, Money, Seg, Sheet, Strip, Tag, Top, day, useAct, usePanel, useWatch, type Row } from './kit';
+import { Bar, Empty, F, Money, Seg, Sheet, Strip, Tag, Top, day, mapTo, useAct, usePanel, useWatch, type Row } from './kit';
 
 /** Menejer reys tuzadi, haydovchi telefonda manzillarni birma-bir yopadi. */
 export function Trips() {
@@ -16,7 +16,7 @@ function Trip({ r, close }: { r: Row; close: (s: Row) => void }) {
   const { t, sum, kg } = usePanel(); const done = r.stops.filter((s: Row) => s.status !== 'pending').length;
   return <section className="bx pad trip"><header><Icon n="truck" size={24} /><div><h2>{r.driver}</h2><p>{r.vehicle}, <b className="nw">{r.plate}</b></p></div><span className="r"><b>{done} / {r.stops.length}</b><small>{r.no}, {day(r.created_at)}</small></span></header><Bar v={done} max={r.stops.length} />
     <ol>{r.stops.map((s: Row) => <li key={s.id} data-s={s.status}><i>{s.status === 'delivered' ? <Icon n="check" size={15} /> : s.status === 'refused' ? <Icon n="close" size={15} /> : s.seq}</i><div><b>{s.company ?? s.contact}</b><small>{s.address || t('Manzil yozilmagan', 'Адрес не указан')}</small><small>{s.no}, {kg(s.kg)}</small>{s.status === 'pending' && Number(s.owe) > 0 && s.payment_method === 'cash' && <strong>{t('Naqd olinadi', 'Получить наличными')}: {sum(s.owe)}</strong>}{s.code && <small>{t('Mijozning kodi', 'Код клиента')}: <b>{s.code}</b></small>}</div>
-      <span className="acts">{s.status === 'pending' && r.status !== 'done' ? <>{s.phone && <a className="ib line" href={`tel:${s.phone}`} aria-label={t('Qo‘ng‘iroq', 'Позвонить')}><Icon n="phone" size={18} /></a>}{s.address && <a className="ib line" target="_blank" rel="noopener" href={`https://yandex.uz/maps/?text=${encodeURIComponent(s.address)}`} aria-label={t('Xaritada ochish', 'Открыть на карте')}><Icon n="pin" size={18} /></a>}<button className="btn sm leaf" onClick={() => close(s)}>{t('Topshirish', 'Вручить')}</button></> : <Tag c={s.status === 'delivered' ? 'ok' : s.status === 'refused' ? 'bad' : 'mute'}>{s.status === 'delivered' ? t('Topshirildi', 'Вручено') : s.status === 'refused' ? t('Olmadi', 'Отказ') : t('Kutilmoqda', 'Ожидает')}</Tag>}</span></li>)}</ol></section>;
+      <span className="acts">{s.status === 'pending' && r.status !== 'done' ? <>{s.phone && <a className="ib line" href={`tel:${s.phone}`} aria-label={t('Qo‘ng‘iroq', 'Позвонить')}><Icon n="phone" size={18} /></a>}{s.address && <a className="ib line" target="_blank" rel="noopener" href={mapTo(s.address)} aria-label={t('Xaritada ochish', 'Открыть на карте')}><Icon n="pin" size={18} /></a>}<button className="btn sm leaf" onClick={() => close(s)}>{t('Topshirish', 'Вручить')}</button></> : <Tag c={s.status === 'delivered' ? 'ok' : s.status === 'refused' ? 'bad' : 'mute'}>{s.status === 'delivered' ? t('Topshirildi', 'Вручено') : s.status === 'refused' ? t('Olmadi', 'Отказ') : t('Kutilmoqda', 'Ожидает')}</Tag>}</span></li>)}</ol></section>;
 }
 function Stop({ s, close, done }: { s: Row; close: () => void; done: () => void }) {
   const { t, sum } = usePanel(); const [no, setNo] = useState(false); const [code, setC] = useState(''); const [cash, setCash] = useState(s.payment_method === 'cash' && Number(s.owe) > 0 ? String(Number(s.owe)) : ''); const [note, setN] = useState(''); const [busy, run] = useAct();

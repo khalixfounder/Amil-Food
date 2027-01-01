@@ -64,4 +64,5 @@ export function BuyerTab({ c, done }: { c: Row; done: () => void }) {
 }
 /** Hujjat qatorlari: kg, narx, QQS. */
 export const Lines = ({ rows }: { rows: Row[] }) => { const { sum, kg, t } = usePanel(); return <div>{rows.map((l, i) => <div className="ln" key={i}><div><b>{l.name}</b><small>{l.pid ? `${kg(l.qty)} × ${sum(l.price)}` : t('xizmat', 'услуга')}{Number(l.rate) > 0 && `, ${t('QQS', 'НДС')} ${num(l.rate, 2)} %`}</small></div><b className="nw">{sum(l.total)}</b></div>)}</div>; };
-export const copy = async (s: string, ok: string) => { try { await navigator.clipboard.writeText(s); toast(ok); } catch { toast(s); } };
+/** Telefonda sayt https bo'lmasa clipboard yopiq turadi, shunda eski usul ishlatiladi. */
+export const copy = async (s: string, ok: string) => { try { await navigator.clipboard.writeText(s); return toast(ok); } catch {} const a = document.createElement('textarea'); a.value = s; a.readOnly = true; a.style.cssText = 'position:fixed;opacity:0;font-size:16px'; (document.querySelector('dialog[open]') ?? document.body).append(a); a.select(); a.setSelectionRange(0, s.length); const done = document.execCommand('copy'); a.remove(); toast(done ? ok : s); };

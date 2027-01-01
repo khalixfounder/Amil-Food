@@ -1,9 +1,9 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { UNIT_LABEL } from '@amil/shared';
 import { Icon } from '../icons';
 import { call, toast, uid, useLoad } from '@/lib/client';
-import { Empty, F, Money, Pic, Search, Sheet, Tag, num, useAct, useAsk, useErr, useFind, usePanel, useWatch, type Row } from './kit';
+import { Empty, F, Money, Pic, Search, Seg, Sheet, Tag, num, useAct, useAsk, useErr, useFind, usePanel, useWatch, type Row } from './kit';
 
 /** Xodimning o'z ombori, bo'lmasa birinchisi. */
 export const useHome = () => { const { me, meta } = usePanel(); return String(me.warehouse_id ?? meta.warehouses[0]?.id ?? ''); };
@@ -24,13 +24,30 @@ export function Amount({ p, v, set, auto, req = true, hint }: { p?: Row; v: Amt;
     {v.unit !== 'kg' && all > 0 && <p className="sumkg">{num(Number(v.qty), 3)} {un(v.unit)} = <b>{kg(all)}</b></p>}</>;
 }
 
+/** Tovar puli: hozir to'landi, qarzga olindi yoki yozilmaydi. */
+export type Pf = { how: 'now' | 'debt' | 'none'; acc: string; sum: string; who: string; days: string };
+export const usePf = () => { const { meta, can } = usePanel(); return useState<Pf>({ how: can('cash.write') ? 'now' : 'none', acc: String(meta.accounts.find((a) => a.kind === 'cash')?.id ?? meta.accounts[0]?.id ?? ''), sum: '', who: '', days: '14' }); };
+const inCur = (total: number, cur: string | undefined, rate: number) => (cur === 'USD' ? (rate ? Math.round((total / rate) * 100) / 100 : 0) : Math.round(total));
+export function useGoods(v: Pf, total: number) {
+  const { meta, can } = usePanel(); const r = useLoad<Row>('rates'); const d = useLoad<{ suppliers: Row[]; balances: Record<string, string> }>(can('cash.write') ? 'stock/pay' : null); const acc = meta.accounts.find((a) => String(a.id) === v.acc); const auto = inCur(total, v.how === 'now' ? acc?.currency : 'UZS', Number(r.data?.current ?? 0)); const sum = v.sum || (auto > 0 ? String(auto) : ''); const has = acc && d.data ? Number(d.data.balances[acc.id] ?? 0) : null; const short = v.how === 'now' && has !== null && Number(sum) > has;
+  return { acc, auto, sum, has, short, names: d.data?.suppliers, ok: v.how === 'none' || (!short && Number(sum) > 0 && (v.how === 'now' ? !!acc : !!v.who.trim())), body: v.how === 'none' ? undefined : v.how === 'now' ? { how: 'now', accountId: Number(v.acc), amount: sum, supplier: v.who.trim() || undefined } : { how: 'debt', amount: sum, supplier: v.who.trim(), days: Number(v.days) || 0 } };
+}
+export function PayFor({ v, set, g }: { v: Pf; set: (v: Pf) => void; g: ReturnType<typeof useGoods> }) {
+  const { t, sum, meta, can } = usePanel(); const id = useId(); if (!can('cash.write')) return null; const cash = v.how === 'now'; const cur = cash ? g.acc?.currency : 'UZS';
+  return <div className="in-l"><p className="lb">{t('Pulini qanday to‘laysiz?', 'Как оплачен товар?')}</p><Seg v={v.how} set={(how) => set({ ...v, how, sum: '' })} label={t('To‘lov', 'Оплата')} o={[['now', t('Hozir to‘landi', 'Оплачен')], ['debt', t('Qarzga olindi', 'В долг')], ['none', t('Yozilmasin', 'Не писать')]]} />
+    {v.how === 'none' ? <p className="hint">{t('Mahsulot qo‘shiladi, puli hech qayerdan chiqmaydi.', 'Товар добавится, деньги не спишутся.')}</p> : <>{cash && <F l={t('Qaysi hisobdan', 'С какого счёта')} hint={g.has === null ? undefined : t(`Hisobda ${sum(g.has, cur)} bor`, `На счёте ${sum(g.has, cur)}`)}><select value={v.acc} onChange={(e) => set({ ...v, acc: e.target.value, sum: '' })}>{meta.accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></F>}
+      <div className={cash ? undefined : 'g2'}><F l={cash ? t('Qancha to‘landi', 'Сколько заплатили') : t('Qancha qarz', 'Сумма долга')} hint={g.auto > 0 ? t(`Tannarx bo‘yicha ${sum(g.auto, cur)}`, `По себестоимости ${sum(g.auto, cur)}`) : t('Tannarxni yozsangiz, o‘zi hisoblanadi.', 'Посчитается сама, если указать себестоимость.')}><span className="unit"><Money v={g.sum} set={(x) => set({ ...v, sum: x })} required placeholder="0" /><i>{cur === 'USD' ? '$' : t('so‘m', 'сум')}</i></span></F>{!cash && <F l={t('Necha kunda to‘laysiz', 'Отсрочка, дней')}><input inputMode="numeric" value={v.days} onChange={(e) => set({ ...v, days: e.target.value.replace(/\D/g, '') })} /></F>}</div>
+      {g.short && <div className="box bad" role="alert">{t('Hisobda buncha pul yo‘q. Boshqa hisobni tanlang yoki avval “Pul”da kirim yozing. Pulini keyin yozmoqchi bo‘lsangiz, “Yozilmasin”ni bosing.', 'На счёте столько нет. Выберите другой счёт или сначала запишите приход в «Деньгах». Если запишете оплату потом, нажмите «Не писать».')}</div>}
+      <F l={cash ? t('Kimdan olindi, ixtiyoriy', 'У кого куплено, необязательно') : t('Kimdan olindi', 'У кого куплено')}><input list={id} required={!cash} maxLength={200} autoComplete="off" value={v.who} onChange={(e) => set({ ...v, who: e.target.value })} placeholder={t('Yetkazib beruvchi nomi', 'Название поставщика')} /><datalist id={id}>{g.names?.map((x) => <option key={x.id} value={x.name} />)}</datalist></F></>}</div>;
+}
+
 type L = Amt & { k: number; id: string; cost: string; exp: string }; const l0 = (k: number, id = ''): L => ({ ...a0(), k, id, cost: '', exp: '' });
 /** Tovar keldi: mahsulot va miqdori yoziladi, qoldiq darrov ko'payadi. */
 export function Intake({ first = '', wh: w0, close, done }: { first?: string; wh?: string; close: () => void; done: () => void }) {
   const { t, n, kg, sum, can, me, go } = usePanel(); const err = useErr(); const un = useUnit(); const home = useHome(); const [wh, setWh] = useState(w0 || home); const d = useLoad<Row[]>(`stock/products?warehouse=${wh}`); const [ls, setLs] = useState<L[]>([l0(0, first)]); const [note, setNote] = useState(''); const key = useRef(uid()); const [busy, run] = useAct(); const [sure, ask] = useAsk();
-  const lots = me.modules.includes('batches'), costs = can('costs.read'); const P = (id: string) => d.data?.find((x) => x.id === id); const put = (k: number, x: Partial<L>) => setLs((o) => o.map((l) => (l.k === k ? { ...l, ...x } : l))); const all = ls.reduce((a, l) => a + kilos(P(l.id), l), 0); const ready = ls.every((l) => l.id && kilos(P(l.id), l) > 0);
-  const save = () => run(async () => { await call('stock/intake', { key: key.current, warehouseId: Number(wh), lines: ls.map((l) => ({ productId: l.id, ...sent(l), cost: l.cost || null, expiresAt: l.exp || null })), note: note.trim() || undefined }); done(); }, t(`${kg(all)} omborga qo‘shildi`, `${kg(all)} добавлено на склад`));
-  const check = () => ask({ t: t('Omborga qo‘shilsinmi?', 'Добавить на склад?'), d: ls.map((l) => <p key={l.k}>{n(P(l.id)?.name)}<b>{l.unit !== 'kg' && <>{num(Number(l.qty), 3)} {un(l.unit)} = </>}{kg(kilos(P(l.id), l))}</b></p>), yes: t('Ha, qo‘shilsin', 'Да, добавить'), go: save });
+  const lots = me.modules.includes('batches'), costs = can('costs.read'); const P = (id: string) => d.data?.find((x) => x.id === id); const put = (k: number, x: Partial<L>) => setLs((o) => o.map((l) => (l.k === k ? { ...l, ...x } : l))); const all = ls.reduce((a, l) => a + kilos(P(l.id), l), 0); const total = ls.reduce((a, l) => { const p = P(l.id); return a + (l.cost ? Number(l.cost) * (Number(l.qty) || 0) : Number(p?.cost ?? 0) * kilos(p, l)); }, 0); const [pf, setPf] = usePf(); const g = useGoods(pf, total); const ready = ls.every((l) => l.id && kilos(P(l.id), l) > 0) && g.ok;
+  const save = () => run(async () => { await call('stock/intake', { key: key.current, warehouseId: Number(wh), lines: ls.map((l) => ({ productId: l.id, ...sent(l), cost: l.cost || null, expiresAt: l.exp || null })), note: note.trim() || undefined, pay: g.body }); done(); }, t(`${kg(all)} omborga qo‘shildi`, `${kg(all)} добавлено на склад`));
+  const check = () => ask({ t: t('Omborga qo‘shilsinmi?', 'Добавить на склад?'), d: ls.map((l) => <p key={l.k}>{n(P(l.id)?.name)}<b>{l.unit !== 'kg' && <>{num(Number(l.qty), 3)} {un(l.unit)} = </>}{kg(kilos(P(l.id), l))}</b></p>).concat(g.body ? [<p key="pay">{pf.how === 'now' ? g.acc?.name : t(`${pf.who.trim()} oldida qarz`, `Долг: ${pf.who.trim()}`)}<b>{pf.how === 'now' ? '−' : '+'}{sum(g.sum, pf.how === 'now' ? g.acc?.currency : 'UZS')}</b></p>] : []), yes: t('Ha, qo‘shilsin', 'Да, добавить'), go: save });
   return <Sheet t={t('Tovar keldi', 'Приход товара')} close={close}>{!d.data ? (d.error ? <Empty n="warn" t={err(d.error)}><button className="btn" onClick={d.reload}>{t('Qayta urinish', 'Повторить')}</button></Empty> : <div className="p-sk" />) : <form className="form-e" onSubmit={(e) => { e.preventDefault(); check(); }}><Where v={wh} set={setWh} />
     {ls.map((l) => { const p = P(l.id); const per = perKg(p, l); const last = p?.cost ? Number(p.cost) * per : 0; return <div className="in-l" key={l.k}><F l={t('Mahsulot', 'Товар')}><select required value={l.id} onChange={(e) => put(l.k, { id: e.target.value, per: known(P(e.target.value), l.unit) })}><option value="" disabled>{t('Tanlang', 'Выберите')}</option>{d.data!.map((x) => <option key={x.id} value={x.id} disabled={ls.some((q) => q.k !== l.k && q.id === x.id)}>{n(x.name)}</option>)}</select></F>
       <Amount p={p} v={l} set={(v) => put(l.k, v)} auto={!!first && l.k === 0} />
@@ -38,7 +55,8 @@ export function Intake({ first = '', wh: w0, close, done }: { first?: string; wh
       {lots && <F l={t('Yaroqlilik muddati', 'Годен до')} hint={p ? t(`Bo‘sh qolsa, ${p.shelf_months} oy olinadi.`, `Если пусто, берётся ${p.shelf_months} мес.`) : undefined}><input type="date" value={l.exp} onChange={(e) => put(l.k, { exp: e.target.value })} /></F>}
       {ls.length > 1 && <button type="button" className="link" onClick={() => setLs(ls.filter((q) => q.k !== l.k))}>{t('Qatorni olib tashlash', 'Убрать строку')}</button>}</div>; })}
     <div className="acts"><button type="button" className="btn ghost sm" onClick={() => setLs([...ls, l0(Math.max(...ls.map((l) => l.k)) + 1)])}><Icon n="plus" size={16} />{t('Yana mahsulot', 'Ещё товар')}</button>{can('catalog.write') && <button type="button" className="link" onClick={() => go('mahsulotlar/yangi')}>{t('Ro‘yxatda yo‘q, yangisini qo‘shish', 'Нет в списке, добавить новый')}</button>}</div>
-    <F l={t('Izoh', 'Комментарий')}><input value={note} maxLength={300} placeholder={t('Masalan: kimdan keldi', 'Например: от кого пришло')} onChange={(e) => setNote(e.target.value)} /></F>
+    <PayFor v={pf} set={setPf} g={g} />
+    <F l={t('Izoh', 'Комментарий')}><input value={note} maxLength={300} placeholder={t('Ixtiyoriy', 'Необязательно')} onChange={(e) => setNote(e.target.value)} /></F>
     <button className="btn leaf" disabled={busy || !ready}><Icon n="plus" size={18} />{all > 0 ? t(`${kg(all)} omborga qo‘shish`, `Добавить ${kg(all)} на склад`) : t('Omborga qo‘shish', 'Добавить на склад')}</button></form>}{sure}</Sheet>;
 }
 
